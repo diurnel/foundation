@@ -1,0 +1,28 @@
+# Foundation
+
+Independent Go libraries for the technical mechanics of an event-driven service platform: aggregates, event sourcing, asynchronous messaging, transactional inbox and outbox, and sagas.
+
+> **Status: in extraction.** The packages are being moved here from two private products, one at a time. Nothing is released yet, and the API will change without notice until `v1.0.0`.
+
+## Not a framework
+
+Each capability package stands alone. It has its own vocabulary, depends only on the Go standard library and knows no other package of this repository, so you can use one without accepting the rest, inside whatever framework you already have.
+
+- **Capability packages** provide one mechanism each.
+- **`compose`** holds the mechanical glue between capability packages, for those who use several.
+- **Adapters** implement the interfaces of a capability package with one third-party technology. Each adapter is its own Go module, so its dependencies reach only those who import it.
+- **`kernel`** is an optional runtime that starts, connects and stops an application. Nothing else imports it.
+
+The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the [decision records](docs/adr).
+
+## Versioning
+
+The repository has one version number. A release tags every module with it at the same commit.
+
+## Origin
+
+The core derives from the companion code of *Event-Driven Architecture in Golang* by Michael Stack (Packt, 2022). See [NOTICE](NOTICE).
+
+## License
+
+[MIT](LICENSE).
