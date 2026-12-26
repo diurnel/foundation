@@ -127,6 +127,25 @@ func TestRegisterTwice(t *testing.T) {
 	})
 }
 
+// prefixedJSON is a format whose every method reads its own fields, so a nil
+// pointer to it panics when called.
+type prefixedJSON struct {
+	prefix string
+	refuse error
+}
+
+func (f *prefixedJSON) Marshal(v any) ([]byte, error) {
+	data, err := marshaling.JSON{}.Marshal(v)
+
+	return append([]byte(f.prefix), data...), err
+}
+
+func (f *prefixedJSON) Unmarshal(data []byte, v any) error {
+	return marshaling.JSON{}.Unmarshal(data[len(f.prefix):], v)
+}
+
+func (f *prefixedJSON) CheckType(any) error { return f.refuse }
+
 func TestInvalidRegistration(t *testing.T) {
 	t.Run("MARSH-14 an empty name returns ErrInvalidRegistration and registers nothing", func(t *testing.T) {
 		reg := marshaling.New()
@@ -142,6 +161,28 @@ func TestInvalidRegistration(t *testing.T) {
 		reg := marshaling.New()
 
 		_, err := marshaling.Register[orderPlaced](reg, orderPlacedName, nil)
+		if !errors.Is(err, marshaling.ErrInvalidRegistration) {
+			t.Errorf("got %v, want ErrInvalidRegistration", err)
+		}
+		assertUnregistered(t, reg, orderPlacedName, &orderPlaced{})
+	})
+
+	t.Run("MARSH-14 a nil pointer given as the marshaler returns ErrInvalidRegistration and registers nothing", func(t *testing.T) {
+		reg := marshaling.New()
+		var format *marshaling.JSON
+
+		_, err := marshaling.Register[orderPlaced](reg, orderPlacedName, format)
+		if !errors.Is(err, marshaling.ErrInvalidRegistration) {
+			t.Errorf("got %v, want ErrInvalidRegistration", err)
+		}
+		assertUnregistered(t, reg, orderPlacedName, &orderPlaced{})
+	})
+
+	t.Run("MARSH-14 a nil pointer to a format that checks types returns ErrInvalidRegistration and registers nothing", func(t *testing.T) {
+		reg := marshaling.New()
+		var format *prefixedJSON
+
+		_, err := marshaling.Register[orderPlaced](reg, orderPlacedName, format)
 		if !errors.Is(err, marshaling.ErrInvalidRegistration) {
 			t.Errorf("got %v, want ErrInvalidRegistration", err)
 		}

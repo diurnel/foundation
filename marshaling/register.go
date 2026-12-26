@@ -42,6 +42,8 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 		return fmt.Errorf("%w: the name of %v is empty", ErrInvalidRegistration, t)
 	case f == nil:
 		return fmt.Errorf("%w: %q has no format", ErrInvalidRegistration, name)
+	case holdsNil(f):
+		return fmt.Errorf("%w: %q has no format: it is a nil %T", ErrInvalidRegistration, name, f)
 	case t.Kind() == reflect.Pointer, t.Kind() == reflect.Interface:
 		return fmt.Errorf("%w: %q: %v is a pointer or an interface, register the type itself", ErrInvalidRegistration, name, t)
 	}
@@ -66,4 +68,17 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 	r.entries[name] = entry{typ: t, format: f}
 
 	return nil
+}
+
+// holdsNil reports whether f is a non-nil interface whose value is nil, such
+// as a nil pointer: a format that would panic when called.
+func holdsNil(f Format) bool {
+	v := reflect.ValueOf(f)
+
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.Interface, reflect.UnsafePointer:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
