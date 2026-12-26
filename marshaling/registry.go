@@ -51,6 +51,22 @@ func (r *Registry) Marshal(name string, v any) ([]byte, error) {
 		return nil, err
 	}
 
+	return e.marshal(name, v)
+}
+
+// Unmarshal decodes data into a new value of the type registered under name
+// and returns a pointer to it.
+func (r *Registry) Unmarshal(name string, data []byte) (any, error) {
+	e, err := r.lookup(name)
+	if err != nil {
+		return nil, err
+	}
+
+	return e.unmarshal(name, data)
+}
+
+// marshal encodes v, a value of the entry's type or a non-nil pointer to one.
+func (e entry) marshal(name string, v any) ([]byte, error) {
 	switch t := reflect.TypeOf(v); {
 	case t == e.typ:
 	case t == reflect.PointerTo(e.typ):
@@ -69,14 +85,8 @@ func (r *Registry) Marshal(name string, v any) ([]byte, error) {
 	return data, nil
 }
 
-// Unmarshal decodes data into a new value of the type registered under name
-// and returns a pointer to it.
-func (r *Registry) Unmarshal(name string, data []byte) (any, error) {
-	e, err := r.lookup(name)
-	if err != nil {
-		return nil, err
-	}
-
+// unmarshal decodes data into a new value of the entry's type.
+func (e entry) unmarshal(name string, data []byte) (any, error) {
 	v := reflect.New(e.typ).Interface()
 	if err := e.format.Unmarshal(data, v); err != nil {
 		return nil, fmt.Errorf("marshaling: %q: %w", name, err)

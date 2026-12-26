@@ -48,10 +48,8 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 		return fmt.Errorf("%w: %q: %v is a pointer or an interface, register the type itself", ErrInvalidRegistration, name, t)
 	}
 
-	if checker, ok := f.(TypeChecker); ok {
-		if err := checker.CheckType(reflect.New(t).Interface()); err != nil {
-			return fmt.Errorf("%w: %q: %w", ErrInvalidRegistration, name, err)
-		}
+	if err := checkType(f, t); err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrInvalidRegistration, name, err)
 	}
 
 	r.mu.Lock()
@@ -68,6 +66,16 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 	r.entries[name] = entry{typ: t, format: f}
 
 	return nil
+}
+
+// checkType asks f, when it is a [TypeChecker], whether it encodes t.
+func checkType(f Format, t reflect.Type) error {
+	checker, ok := f.(TypeChecker)
+	if !ok {
+		return nil
+	}
+
+	return checker.CheckType(reflect.New(t).Interface())
 }
 
 // holdsNil reports whether f is a non-nil interface whose value is nil, such
