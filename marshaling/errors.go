@@ -15,7 +15,7 @@ var (
 	ErrTypeMismatch = errors.New("marshaling: type mismatch")
 
 	// ErrInvalidRegistration reports a registration that cannot be used: no
-	// registry, an empty name, no format, or a type that is a pointer or an
-	// interface.
+	// registry, an empty name, no format, a type that is a pointer or an
+	// interface, or a type its format refuses.
 	ErrInvalidRegistration = errors.New("marshaling: invalid registration")
 )

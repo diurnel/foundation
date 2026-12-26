@@ -247,3 +247,35 @@ func TestZeroRegistry(t *testing.T) {
 		}
 	})
 }
+
+// onlyCancelled is a format that encodes orderCancelled and nothing else.
+type onlyCancelled struct{ marshaling.JSON }
+
+var errNotCancelled = errors.New("not an orderCancelled")
+
+func (onlyCancelled) CheckType(v any) error {
+	if _, ok := v.(*orderCancelled); !ok {
+		return errNotCancelled
+	}
+
+	return nil
+}
+
+func TestTypeChecker(t *testing.T) {
+	t.Run("PROTO-03 a format that refuses the type fails the registration and registers nothing", func(t *testing.T) {
+		reg := marshaling.New()
+
+		_, err := marshaling.Register[orderPlaced](reg, orderPlacedName, onlyCancelled{})
+		if !errors.Is(err, marshaling.ErrInvalidRegistration) {
+			t.Errorf("got %v, want ErrInvalidRegistration", err)
+		}
+		if !errors.Is(err, errNotCancelled) {
+			t.Errorf("got %v, want the format's own error to be reachable", err)
+		}
+		assertUnregistered(t, reg, orderPlacedName, &orderPlaced{})
+
+		if _, err := marshaling.Register[orderCancelled](reg, orderCancelledName, onlyCancelled{}); err != nil {
+			t.Errorf("the type the format accepts was refused: %v", err)
+		}
+	})
+}

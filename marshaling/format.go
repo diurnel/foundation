@@ -19,6 +19,13 @@ type Format interface {
 	Unmarshaler
 }
 
+// TypeChecker is an optional part of a [Format] that encodes only some
+// types. Registration calls CheckType once, with a pointer to a zero value of
+// the type, and fails with [ErrInvalidRegistration] when it returns an error.
+type TypeChecker interface {
+	CheckType(v any) error
+}
+
 // JSON is the [Format] of the standard library's encoding/json, with its
 // default behaviour.
 type JSON struct{}

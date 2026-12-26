@@ -46,6 +46,12 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 		return fmt.Errorf("%w: %q: %v is a pointer or an interface, register the type itself", ErrInvalidRegistration, name, t)
 	}
 
+	if checker, ok := f.(TypeChecker); ok {
+		if err := checker.CheckType(reflect.New(t).Interface()); err != nil {
+			return fmt.Errorf("%w: %q: %w", ErrInvalidRegistration, name, err)
+		}
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
