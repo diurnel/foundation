@@ -52,18 +52,9 @@ func (r *Registry) register(name string, t reflect.Type, f Format) error {
 		return fmt.Errorf("%w: %q: %w", ErrInvalidRegistration, name, err)
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if _, taken := r.entries[name]; taken {
+	if !r.entries.store(name, entry{typ: t, format: f}) {
 		return fmt.Errorf("%w: %q", ErrAlreadyRegistered, name)
 	}
-
-	if r.entries == nil {
-		r.entries = make(map[string]entry)
-	}
-
-	r.entries[name] = entry{typ: t, format: f}
 
 	return nil
 }

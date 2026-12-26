@@ -3,17 +3,16 @@ package marshaling
 import (
 	"fmt"
 	"reflect"
-	"sync"
 )
 
 // Registry maps a name to a type and the [Format] that encodes it.
 //
 // Its methods take and return only predeclared and standard library types, so
 // another package can declare the interface it needs and receive a *Registry
-// without importing this one. A Registry is safe for concurrent use.
+// without importing this one. A Registry is safe for concurrent use and must
+// not be copied after first use.
 type Registry struct {
-	mu      sync.RWMutex
-	entries map[string]entry
+	entries onceMap[string, entry]
 }
 
 type entry struct {
@@ -23,7 +22,7 @@ type entry struct {
 
 // New returns an empty [Registry]. The zero Registry is empty and usable too.
 func New() *Registry {
-	return &Registry{entries: make(map[string]entry)}
+	return &Registry{}
 }
 
 func (r *Registry) lookup(name string) (entry, error) {
@@ -31,10 +30,7 @@ func (r *Registry) lookup(name string) (entry, error) {
 		return entry{}, fmt.Errorf("%w: %q: the registry is nil", ErrUnregistered, name)
 	}
 
-	r.mu.RLock()
-	e, ok := r.entries[name]
-	r.mu.RUnlock()
-
+	e, ok := r.entries.load(name)
 	if !ok {
 		return entry{}, fmt.Errorf("%w: %q", ErrUnregistered, name)
 	}
