@@ -42,11 +42,23 @@ func (r *Registry) lookup(name string) (entry, error) {
 	return e, nil
 }
 
-// Marshal encodes v with the format registered under name.
+// Marshal encodes v with the format registered under name. v is a value of
+// the registered type or a non-nil pointer to one; anything else fails with
+// [ErrTypeMismatch]. A format may itself accept only the pointer.
 func (r *Registry) Marshal(name string, v any) ([]byte, error) {
 	e, err := r.lookup(name)
 	if err != nil {
 		return nil, err
+	}
+
+	switch t := reflect.TypeOf(v); {
+	case t == e.typ:
+	case t == reflect.PointerTo(e.typ):
+		if reflect.ValueOf(v).IsNil() {
+			return nil, fmt.Errorf("%w: %q is registered for %v, got a nil %v", ErrTypeMismatch, name, e.typ, t)
+		}
+	default:
+		return nil, fmt.Errorf("%w: %q is registered for %v, got %v", ErrTypeMismatch, name, e.typ, t)
 	}
 
 	data, err := e.format.Marshal(v)
@@ -71,4 +83,23 @@ func (r *Registry) Unmarshal(name string, data []byte) (any, error) {
 	}
 
 	return v, nil
+}
+
+// UnmarshalAs is [Registry.Unmarshal] returning the value as T, which is the
+// pointer to the registered type or an interface that pointer implements.
+// Any other T fails with [ErrTypeMismatch].
+func UnmarshalAs[T any](r *Registry, name string, data []byte) (T, error) {
+	var zero T
+
+	v, err := r.Unmarshal(name, data)
+	if err != nil {
+		return zero, err
+	}
+
+	t, ok := v.(T)
+	if !ok {
+		return zero, fmt.Errorf("%w: %q holds %T, asked for %v", ErrTypeMismatch, name, v, reflect.TypeFor[T]())
+	}
+
+	return t, nil
 }

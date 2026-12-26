@@ -10,6 +10,10 @@ var (
 	// first one stays.
 	ErrAlreadyRegistered = errors.New("marshaling: name is already registered")
 
+	// ErrTypeMismatch reports a value, or a type asked for, that is not the
+	// type registered under the name. A nil pointer is refused with it too.
+	ErrTypeMismatch = errors.New("marshaling: type mismatch")
+
 	// ErrInvalidRegistration reports a registration that cannot be used: no
 	// registry, an empty name, no format, or a type that is a pointer or an
 	// interface.
