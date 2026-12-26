@@ -1,14 +1,63 @@
 package marshaling
 
-import "reflect"
+import (
+	"fmt"
+	"reflect"
+)
+
+// Keyed is a type that names itself.
+type Keyed interface {
+	Key() string
+}
 
 // Register introduces T under name, encoded with f, and returns the typed
 // identifier of the registration.
+//
+// T is the type itself, never a pointer to it or an interface. A name is
+// registered once: a second registration fails with [ErrAlreadyRegistered]
+// and leaves the first in place. When Register fails, the identifier it
+// returns answers every call with [ErrUnregistered].
 func Register[T any](r *Registry, name string, f Format) (Type[T], error) {
+	if err := r.register(name, reflect.TypeFor[T](), f); err != nil {
+		return Type[T]{}, err
+	}
+
+	return Type[T]{name: name, registry: r}, nil
+}
+
+// RegisterKeyed is [Register] under the name T gives itself. The Key method
+// may have a value or a pointer receiver.
+func RegisterKeyed[T any, PT interface {
+	*T
+	Keyed
+}](r *Registry, f Format) (Type[T], error) {
+	return Register[T](r, PT(new(T)).Key(), f)
+}
+
+func (r *Registry) register(name string, t reflect.Type, f Format) error {
+	switch {
+	case r == nil:
+		return fmt.Errorf("%w: the registry is nil", ErrInvalidRegistration)
+	case name == "":
+		return fmt.Errorf("%w: the name of %v is empty", ErrInvalidRegistration, t)
+	case f == nil:
+		return fmt.Errorf("%w: %q has no format", ErrInvalidRegistration, name)
+	case t.Kind() == reflect.Pointer, t.Kind() == reflect.Interface:
+		return fmt.Errorf("%w: %q: %v is a pointer or an interface, register the type itself", ErrInvalidRegistration, name, t)
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.entries[name] = entry{typ: reflect.TypeFor[T](), format: f}
+	if _, taken := r.entries[name]; taken {
+		return fmt.Errorf("%w: %q", ErrAlreadyRegistered, name)
+	}
 
-	return Type[T]{name: name, registry: r}, nil
+	if r.entries == nil {
+		r.entries = make(map[string]entry)
+	}
+
+	r.entries[name] = entry{typ: t, format: f}
+
+	return nil
 }

@@ -21,12 +21,16 @@ type entry struct {
 	format Format
 }
 
-// New returns an empty [Registry].
+// New returns an empty [Registry]. The zero Registry is empty and usable too.
 func New() *Registry {
 	return &Registry{entries: make(map[string]entry)}
 }
 
 func (r *Registry) lookup(name string) (entry, error) {
+	if r == nil {
+		return entry{}, fmt.Errorf("%w: %q: the registry is nil", ErrUnregistered, name)
+	}
+
 	r.mu.RLock()
 	e, ok := r.entries[name]
 	r.mu.RUnlock()

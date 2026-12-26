@@ -32,4 +32,6 @@ The packages come from two private products. The second product copied them from
 
 Order: `registry`, `ddd`, `es`, `crud`, `am` with the `protobuf` adapter, `tm`, `sec`, `postgres`, the remaining adapters, `kernel` last.
 
+A commit message has a capitalized imperative subject of 50 characters or less with no period, a blank line, and a body wrapped at 72 characters that says why and what; it carries no `type(scope):` prefix.
+
 A commit, a push, a tag and the creation of the public repository each need the maintainer's explicit request.
