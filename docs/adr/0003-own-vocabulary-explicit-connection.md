@@ -4,6 +4,8 @@ Status: hypothesis, to be confirmed or revised when `es` is ported, since it is 
 
 The source packages share the nouns of `ddd` (`Event`, `Command`, `Reply`, `Metadata`), so `am`, `es`, `sec` and `crud` all import it. We decided that no capability package imports another: each one declares its own types, in its own terms, and where two meet the connection is written as explicit code. Mechanical glue lives in `compose`; a business translation, such as a domain event becoming an integration event, lives in the product's slice; the wiring kit only registers what listens to what. This lets a capability be used alone, including inside another framework.
 
+This concerns the nouns that cross between capabilities, such as an event or a command. A capability that needs a service from outside still declares the port it consumes in its own terms, as ADR-0001 says, and whatever wires the application supplies an implementation.
+
 ## Considered Options
 
 - Keep `ddd` as the shared vocabulary that others import: rejected for now, because it makes `ddd` a prerequisite of every other capability.
