@@ -11,6 +11,8 @@ The architecture this code serves is specified in [diurnel/arch-spec](https://gi
 - An adapter MUST live in its own Go module and MAY import the capability packages whose interfaces it implements.
 - No package MUST import `kernel`.
 - `compose` is the only core package that MAY import several capability packages.
+- A mistake SHOULD fail at compile time rather than at run time, whenever the API can be shaped to make it so.
+- An API SHOULD use type parameters wherever they fit, in place of `any` with reflection or a type assertion left to the caller.
 - Packages live at the repository root, without a `pkg/` directory.
 - Each package MUST carry a `doc.go`, an `example_test.go` and, for conceptual material, its own `docs/` directory.
 - Tests MUST use the `testing` package and `go-cmp`; test doubles are hand-written fakes in a `<package>test` package.
@@ -23,11 +25,13 @@ The packages come from two private products. The second product copied them from
 2. Work on a branch `port/<package>`, in this order of commits:
    1. the package copied from the first product, tests untouched and green;
    2. what the second product changed since the copy, applied on top; stop and ask where both changed the same lines;
-   3. the redesign for the foundation;
-   4. the tests converted from `testify` and `mockery` to the standard library, `go-cmp` and fakes, in commits that change tests only.
+   3. the tests of the behaviour that stays, rewritten with the standard library and `go-cmp` against the code as copied, in commits that change tests only;
+   4. the redesign for the foundation, which points those tests at the new API; the tests of behaviour that leaves are deleted with it.
 3. Squash into `main` when the package is canonical.
 4. A group is done when both products build and pass their tests using it in place of their local copy.
 
 Order: `registry`, `ddd`, `es`, `crud`, `am` with the `protobuf` adapter, `tm`, `sec`, `postgres`, the remaining adapters, `kernel` last.
+
+A commit message has a capitalized imperative subject of 50 characters or less with no period, a blank line, and a body wrapped at 72 characters that says why and what; it carries no `type(scope):` prefix.
 
 A commit, a push, a tag and the creation of the public repository each need the maintainer's explicit request.

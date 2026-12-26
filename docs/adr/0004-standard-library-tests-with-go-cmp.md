@@ -10,5 +10,5 @@ Almost every test in the source packages uses `testify`, and the mocks are gener
 
 ## Consequences
 
-- A package is ported with its `testify` tests untouched, so the safety net holds while the code moves; the conversion happens later in the same port, in commits that change tests only.
+- A package is ported with its `testify` tests untouched. Before any code moves, the tests of the behaviour that stays are rewritten in the new style against the code as copied, in commits that change tests only, so the safety net holds while the redesign happens. The tests of behaviour that leaves are deleted with it.
 - Each assertion changes shape, so a converted test has to be read again for what it verifies.

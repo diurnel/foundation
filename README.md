@@ -15,6 +15,13 @@ Each capability package stands alone. It has its own vocabulary, depends only on
 
 The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the [decision records](docs/adr).
 
+## Packages
+
+| Package | Kind | What it does |
+| --- | --- | --- |
+| [`marshaling`](marshaling) | Capability package, core | Turns a value into bytes under a name, and a name and bytes back into a value. |
+| [`protobuf`](protobuf) | Adapter module | The protobuf format for `marshaling`. |
+
 ## Versioning
 
 The repository has one version number. A release tags every module with it at the same commit.
