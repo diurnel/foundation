@@ -1,0 +1,19 @@
+all: false
+filename: "mocks_test.go"
+force-file-write: true
+formatter: goimports
+generate: true
+include-auto-generated: true
+log-level: info
+recursive: true
+template: testify
+packages:
+  github.com/diurnel/foundation/registry:
+    config:
+      dir: '{{.InterfaceDir}}'
+      inpackage: true
+      include-interface-regex: ".*(or|er)$"
+      structname: '{{.Mock}}{{.InterfaceName}}'
+    interfaces:
+      KeyRegister:
+      Register:
