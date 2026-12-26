@@ -15,10 +15,8 @@ func RegisterTypeOf(reg Register, v KeyRegister, s Serializer, d Deserializer, o
 	t := reflect.TypeOf(v)
 
 	switch {
-	// accept: (*T)(nil)
 	case t.Kind() == reflect.Ptr && reflect.ValueOf(v).IsNil():
 		key = reflect.New(t.Elem()).Interface().(KeyRegister).Key()
-	// accept: *T{}, T{}
 	default:
 		key = v.Key()
 	}
@@ -42,6 +40,7 @@ func RegisterKey(reg Register, key string, v any, s Serializer, d Deserializer, 
 	}, s, d, os)
 }
 
+// RegisterFactory registers a factory function for creating values of the given key.
 func RegisterFactory(reg Register, key string, fn func() any, s Serializer, d Deserializer, os []BuildOption) error {
 	if v := fn(); v == nil {
 		return fmt.Errorf("factory for item `%s` returns a nil value", key)

@@ -1,3 +1,5 @@
+// Package registry provides the type registry for the platform: serializers,
+// deserializers, builders, and options for constructing types.
 package registry
 
 import (
@@ -5,6 +7,7 @@ import (
 	"reflect"
 )
 
+// BuildOption is a functional option for building a value.
 type BuildOption func(v any) error
 
 // ValidateImplements will verify that the built value implements the given interface

@@ -5,13 +5,18 @@ import (
 )
 
 type (
+	// KeyRegister is an interface for types that can provide their own key.
 	KeyRegister interface {
 		Key() string
 	}
 
-	Serializer   func(v any) ([]byte, error)
+	// Serializer serializes a value to bytes.
+	Serializer func(v any) ([]byte, error)
+
+	// Deserializer deserializes bytes to a value.
 	Deserializer func(d []byte, v any) error
 
+	// Register is the registry interface for types.
 	Register interface {
 		Serialize(key string, v any) ([]byte, error)
 		MustSerialize(key string, v any) []byte
@@ -37,6 +42,7 @@ type registry struct {
 
 var _ Register = (*registry)(nil)
 
+// New creates a new registry.
 func New() *registry {
 	return &registry{
 		registered: make(map[string]registered),
