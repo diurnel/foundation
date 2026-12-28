@@ -9,7 +9,9 @@ import (
 // name of the event it describes.
 //
 // The name belongs to the payload type, so an event cannot be created with
-// a payload and the name of another one.
+// a payload and the name of another one. An event reads the name from its
+// payload on every call, so EventName returns the same name on every call:
+// a constant of the payload type.
 type EventNamer interface {
 	// EventName returns the name of the event the payload describes, such
 	// as "ordering.OrderPlaced". It must not be empty.
@@ -26,8 +28,7 @@ type Event[P any] interface {
 	// ID returns the identifier of the event, a UUID version 7 in its
 	// 36-character lowercase text form.
 	ID() string
-	// EventName returns the name of the event, the one its payload gave
-	// when the event was created.
+	// EventName returns the name of the event, the one its payload gives.
 	EventName() string
 	// Payload returns the payload the event was created with.
 	Payload() P
@@ -44,16 +45,15 @@ type Event[P any] interface {
 	AggregateID() string
 }
 
-// event is the Event the package creates. The name and the ID of the
-// aggregate are fields of their own and are never read from the metadata.
-type event[P any] struct {
-	id            string
-	name          string
-	payload       P
-	metadata      Metadata
-	occurredAt    time.Time
-	aggregateName string
-	aggregateID   string
+// event is the Event the package creates. Its name is the one its payload
+// gives, and the aggregate that recorded it is a field of its own, never
+// read from the metadata; the zero Entity stands for no aggregate.
+type event[P EventNamer] struct {
+	id         string
+	payload    P
+	metadata   Metadata
+	occurredAt time.Time
+	aggregate  Entity
 }
 
 // NewEvent returns an event that carries payload and has the name
@@ -83,8 +83,7 @@ func newEvent[P EventNamer](aggregate Entity, payload P, metadata []Metadata) (E
 		return nil, ErrNilPayload
 	}
 
-	name := payload.EventName()
-	if name == "" {
+	if payload.EventName() == "" {
 		return nil, ErrUnnamedEvent
 	}
 
@@ -96,21 +95,20 @@ func newEvent[P EventNamer](aggregate Entity, payload P, metadata []Metadata) (E
 	}
 
 	return event[P]{
-		id:            newID(now),
-		name:          name,
-		payload:       payload,
-		metadata:      merged,
-		occurredAt:    now,
-		aggregateName: aggregate.Name(),
-		aggregateID:   aggregate.ID(),
+		id:         newID(now),
+		payload:    payload,
+		metadata:   merged,
+		occurredAt: now,
+		aggregate:  aggregate,
 	}, nil
 }
 
 // ID returns the identifier of the event.
 func (e event[P]) ID() string { return e.id }
 
-// EventName returns the name the payload gave when the event was created.
-func (e event[P]) EventName() string { return e.name }
+// EventName returns the name the payload gives. NewEvent and Record
+// refuse a payload whose name is empty, so it is never empty.
+func (e event[P]) EventName() string { return e.payload.EventName() }
 
 // Payload returns the payload the event was created with.
 func (e event[P]) Payload() P { return e.payload }
@@ -122,7 +120,7 @@ func (e event[P]) Metadata() Metadata { return e.metadata.clone() }
 func (e event[P]) OccurredAt() time.Time { return e.occurredAt }
 
 // AggregateName returns the name of the aggregate that recorded the event.
-func (e event[P]) AggregateName() string { return e.aggregateName }
+func (e event[P]) AggregateName() string { return e.aggregate.Name() }
 
 // AggregateID returns the ID of the aggregate that recorded the event.
-func (e event[P]) AggregateID() string { return e.aggregateID }
+func (e event[P]) AggregateID() string { return e.aggregate.ID() }

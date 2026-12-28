@@ -43,7 +43,7 @@ An interface that only embeds `ddd.EventNamer` is implemented by every payload o
 
 ### Why the event carries the fact and the identity as fields
 
-A payload carries the data of the fact and nothing else: `OrderPlaced` holds the total, not the ID of the order. The event that wraps it carries the name and the ID of the aggregate that recorded it, in `AggregateName()` and `AggregateID()`, fields of the event set by `Record`. The identity is never read from the metadata: metadata is technical context that a transport may drop or rewrite, and an event that lost its metadata would then lose the aggregate it belongs to. Keeping the identity out of the payload also means a domain method cannot record a payload with the ID of another aggregate.
+A payload carries the data of the fact and nothing else: `OrderPlaced` holds the total, not the ID of the order. The event that wraps it carries the name and the ID of the aggregate that recorded it, in `AggregateName()` and `AggregateID()`, read from a field of the event that `Record` fills. The identity is never read from the metadata: metadata is technical context that a transport may drop or rewrite, and an event that lost its metadata would then lose the aggregate it belongs to. Keeping the identity out of the payload also means a domain method cannot record a payload with the ID of another aggregate.
 
 What a handler receives is that fact, not the whole aggregate: the handler of `OrderPlaced` reads the total from the payload and the order from `AggregateID()`.
 
@@ -187,7 +187,7 @@ fmt.Println(event.EventName())     // ordering.OrderPlaced
 fmt.Println(event.Payload().Total) // 250, with no type assertion
 ```
 
-The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload; the package writes no entry of its own into it. `NewEvent` and `Record` copy the metadata they are given and `Metadata()` returns a copy, so an event cannot be changed after it is created.
+The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload; the package writes no entry of its own into it. `NewEvent` and `Record` copy the metadata they are given and `Metadata()` returns a copy, so the metadata of an event cannot be changed after it is created. The payload is held as given and the event reads its name from it on each call, so a payload held by pointer changes whenever its holder changes it; this is one more reason a payload is a value that carries data only, with an `EventName` that returns a constant.
 
 `Event[P]` is an interface: a store or an adapter may supply its own implementation.
 
