@@ -261,6 +261,46 @@ func hasOutput(file *ast.File, name string) bool {
 	return false
 }
 
+// exampleOutput returns the output comment of the example of the given name
+// in file, without the "Example" prefix, or "" when it has none.
+func exampleOutput(file *ast.File, name string) string {
+	for _, example := range doc.Examples(file) {
+		if example.Name == name {
+			return example.Output
+		}
+	}
+
+	return ""
+}
+
+// runnableExamples returns, sorted, the functions of file named in wanted
+// that go test runs as examples: they take no parameters, return no results
+// and carry an output comment. It reports each named function that falls
+// short.
+func runnableExamples(t *testing.T, file *ast.File, wanted []string) []string {
+	t.Helper()
+
+	var runnable []string
+	for _, declaration := range file.Decls {
+		function, isFunc := declaration.(*ast.FuncDecl)
+		if !isFunc || function.Recv != nil || !slices.Contains(wanted, function.Name.Name) {
+			continue
+		}
+		if function.Type.Params.NumFields() != 0 || function.Type.Results.NumFields() != 0 {
+			t.Errorf("%s takes parameters or returns results, so it is no example", function.Name.Name)
+			continue
+		}
+		if !hasOutput(file, strings.TrimPrefix(function.Name.Name, "Example")) {
+			t.Errorf("%s has no output comment, so go test does not run it", function.Name.Name)
+			continue
+		}
+		runnable = append(runnable, function.Name.Name)
+	}
+	slices.Sort(runnable)
+
+	return runnable
+}
+
 // calledName returns the name a call is made by: "ddd.On" for a function of
 // the package ddd, and the bare name for any other function or method, such
 // as "Record" for aggregate.Record. Explicit type arguments are kept as
@@ -711,26 +751,22 @@ func TestRepositoryRules(t *testing.T) {
 			"ExampleStateChanges",
 		}
 
-		var runnable []string
-		for _, declaration := range file.Decls {
-			function, isFunc := declaration.(*ast.FuncDecl)
-			if !isFunc || function.Recv != nil || !slices.Contains(wanted, function.Name.Name) {
-				continue
-			}
-			if function.Type.Params.NumFields() != 0 || function.Type.Results.NumFields() != 0 {
-				t.Errorf("%s takes parameters or returns results, so it is no example", function.Name.Name)
-				continue
-			}
-			if !hasOutput(file, strings.TrimPrefix(function.Name.Name, "Example")) {
-				t.Errorf("%s has no output comment, so go test does not run it", function.Name.Name)
-				continue
-			}
-			runnable = append(runnable, function.Name.Name)
-		}
-		slices.Sort(runnable)
-
-		if diff := cmp.Diff(wanted, runnable); diff != "" {
+		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
 			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
+		}
+	})
+
+	t.Run("DDD-81 ddd carries a runnable example that restores stored events and applies them", func(t *testing.T) {
+		file := parseGoFile(t, dddExamples)
+
+		wanted := []string{"ExampleRestoreEvent"}
+		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
+			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
+		}
+
+		lines := strings.Split(strings.TrimSpace(exampleOutput(file, "RestoreEvent")), "\n")
+		if diff := cmp.Diff("0", lines[len(lines)-1]); diff != "" {
+			t.Errorf("the last output line of ExampleRestoreEvent is not the count of uncommitted events, 0 (-want +got):\n%s", diff)
 		}
 	})
 
