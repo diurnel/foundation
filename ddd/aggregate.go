@@ -74,9 +74,9 @@ type EventApplier[E EventNamer] interface {
 // the aggregate until [Aggregate.CommitEvents] is called.
 //
 // The [EventApplier] is the aggregate itself. A domain method validates,
-// records and returns what Record returned, for its caller to publish once the
-// aggregate is saved; it assigns no field, because the state changes in
-// ApplyEvent:
+// records and returns what Record returned, for its caller to publish once
+// the aggregate is saved; it assigns no field, because the state changes
+// in ApplyEvent:
 //
 //	func (i *invoice) pay() (ddd.Event[InvoiceEvent], error) {
 //		return i.Record(i, invoicePaid{})

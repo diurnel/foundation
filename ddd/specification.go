@@ -89,10 +89,10 @@ func newSpecification[T any](rule Rule[T], firstFailure bool) *Specification[T] 
 }
 
 // And returns a new specification that adds a rule the candidate must
-// satisfy, and leaves the receiver unchanged. A specification built with [NewSpecification] joins the
-// rule's violation to the ones accumulated so far; one built with
-// [NewFirstFailureSpecification] does not call the rule while it carries a
-// violation.
+// satisfy, and leaves the receiver unchanged. A specification built with
+// [NewSpecification] joins the rule's violation to the ones accumulated so
+// far; one built with [NewFirstFailureSpecification] does not call the
+// rule while it carries a violation.
 //
 // A nil rule makes the specification invalid. And on a nil specification
 // returns a new, invalid one.
@@ -101,10 +101,11 @@ func (s *Specification[T]) And(rule Rule[T]) *Specification[T] {
 }
 
 // Unless returns a new specification that adds a rule that pardons the
-// candidate, and leaves the receiver unchanged. The rule matters only when earlier rules failed: when it
-// passes the candidate, every violation accumulated so far is discarded;
-// when it fails too, the accumulated violations are kept and its own is
-// discarded. When nothing has failed, the rule is not called.
+// candidate, and leaves the receiver unchanged. The rule matters only when
+// earlier rules failed: when it passes the candidate, every violation
+// accumulated so far is discarded; when it fails too, the accumulated
+// violations are kept and its own is discarded. When nothing has failed,
+// the rule is not called.
 //
 // Unless is not a boolean disjunction between two neighbouring rules: it
 // pardons everything that failed before it, whichever rule that was, and
@@ -117,11 +118,11 @@ func (s *Specification[T]) Unless(rule Rule[T]) *Specification[T] {
 }
 
 // AndNot returns a new specification that adds a rule the candidate must
-// not satisfy, and leaves the receiver unchanged. When the rule passes the candidate, violation is added to
-// the ones accumulated so far; when the rule fails, nothing is added and
-// its error is discarded. A specification built with
-// [NewFirstFailureSpecification] does not call the rule while it carries a
-// violation.
+// not satisfy, and leaves the receiver unchanged. When the rule passes the
+// candidate, violation is added to the ones accumulated so far; when the
+// rule fails, nothing is added and its error is discarded. A specification
+// built with [NewFirstFailureSpecification] does not call the rule while
+// it carries a violation.
 //
 // A nil rule makes the specification invalid, and so does a violation
 // that is nil or holds a nil pointer. AndNot on a nil specification

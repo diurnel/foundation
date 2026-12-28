@@ -65,23 +65,6 @@
 //
 //	return domainEvents.Publish(ctx, placed)
 //
-// # Where a mistake fails
-//
-// At compile time: a payload of another aggregate given to Record, a value
-// with no ApplyEvent given as its [EventApplier], a payload type with no
-// EventName, an event of another event type given to [StateChanges.Apply],
-// and a handler of one type given to Subscribe of a dispatcher of another.
-//
-// When the application starts: a handler given to [On] whose payload type
-// does not belong to the dispatcher.
-//
-// At run time, because whether a value is nil or what a method returns is
-// known only when the program runs, and Go has no constraint that says one
-// type parameter can be assigned to another: a nil payload, an empty event
-// name, a nil applier, a payload the table has no state change for or two
-// state changes for, a table that holds a nil state change, an incomplete
-// event record, a nil event, a nil context, and an invalid specification.
-//
 // # Errors
 //
 // Every error the package originates matches one of these, under [errors.Is]:
@@ -109,5 +92,7 @@
 // dereference. A nil aggregate given to [StateChanges.Apply] is passed on
 // to the state change as it is.
 //
-// The reasons for these choices and the details are in docs/ddd.md.
+// The reasons for these choices, where each mistake fails, at compile time,
+// when the application starts or at run time, and the details are in
+// docs/ddd.md.
 package ddd

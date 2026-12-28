@@ -1,6 +1,6 @@
 # DDD
 
-This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the typed path, the aggregate rule, the command-handler rule, where a mistake fails, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
+This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the typed path, the aggregate rule, the command-handler rule, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
 
 ## The problem
 
@@ -112,7 +112,7 @@ The event `Place` returns is named `ordering.OrderPlaced`, the name its payload 
 
 - The state is never behind its events. When a domain method returns, the aggregate already holds the state its event describes, so a second domain method called in the same cycle decides on the current state, and an aggregate keeps no event it did not apply.
 - A save that is retried applies nothing twice. Every uncommitted event is already applied, so the code that saves the aggregate only writes; it can run again after a failure without changing the state a second time.
-- The same `ApplyEvent` serves both paths: `Record` calls it for a new event, and the code that loads an aggregate from its events calls it for each of them, in order.
+- The same `ApplyEvent` serves both paths: `Record` calls it for a new event, and the code that loads an aggregate from its events calls it for each of them, in order, once [restored](#restoring-a-stored-event) with `RestoreEvent`.
 
 The aggregate is given to `Record` as its `EventApplier` rather than stored in the `Aggregate` at construction, so the zero `Aggregate` records and an aggregate is not tied to one pointer of itself.
 
@@ -120,7 +120,7 @@ The aggregate is given to `Record` as its `EventApplier` rather than stored in t
 
 The architecture this package serves, [diurnel/arch-spec](https://github.com/diurnel/arch-spec), decides that only the aggregate changes its attributes, and that it does so in one method for each event. A `StateChanges` table holds those methods, one entry for each payload type, and `ApplyEvent` delegates to it. A type switch over the payloads would gather every change of the aggregate into one method that grows with each event, and a forgotten case would be silently skipped; the table returns `ErrUnappliedEvent` for a payload it has no entry for, and the state change of each event is a method of its own that a reader finds by name.
 
-An entry is written `ddd.Apply((*Order).placedWith)`: both type arguments are inferred from the method expression. The type argument of `NewStateChanges` is the event type `E`, so an event of another aggregate fails to compile as the argument of `Apply`. An entry of a concrete payload type that does not implement `E` compiles but never matches; an entry of an interface type matches every payload that implements that interface.
+An entry, a `StateChange`, is written `ddd.Apply((*Order).placedWith)`: both type arguments are inferred from the method expression. The type argument of `NewStateChanges` is the event type `E`, so an event of another aggregate fails to compile as the argument of `Apply`. An entry of a concrete payload type that does not implement `E` compiles but never matches; an entry of an interface type matches every payload that implements that interface.
 
 ### One event, one fact
 
@@ -187,11 +187,13 @@ fmt.Println(event.EventName())     // ordering.OrderPlaced
 fmt.Println(event.Payload().Total) // 250, with no type assertion
 ```
 
-The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload; the package writes no entry of its own into it. `NewEvent` and `Record` copy the metadata they are given and `Metadata()` returns a copy, so the metadata of an event cannot be changed after it is created. The payload is held as given and the event reads its name from it on each call, so a payload held by pointer changes whenever its holder changes it; this is one more reason a payload is a value that carries data only, with an `EventName` that returns a constant.
-
-`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A repository that loads an aggregate gives each restored event to its `ApplyEvent`, which changes the state and records nothing; `Record` would record a new event that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row.
+The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload, and is read and written with `Get`, `Set`, `Del` and `Keys`; the package writes no entry of its own into it. `NewEvent`, `Record` and `RestoreEvent` copy the metadata they are given and `Metadata()` returns a copy, so the metadata of an event cannot be changed after it is created. The payload is held as given and the event reads its name from it on each call, so a payload held by pointer changes whenever its holder changes it; this is one more reason a payload is a value that carries data only, with an `EventName` that returns a constant.
 
 `Event[P]` is an interface: a store or an adapter may supply its own implementation.
+
+### Restoring a stored event
+
+`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A repository that loads an aggregate gives each restored event to its `ApplyEvent`, which changes the state and records nothing; `Record` would record a new event that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row. The example `ExampleRestoreEvent` shows a repository that loads an invoice this way.
 
 ## The dispatcher
 
@@ -338,6 +340,7 @@ The cost is the one `append` has: the returned specification must be used, becau
 | A record with no ID or a zero instant given to `RestoreEvent` | Run time: `ErrIncompleteEvent`. |
 | A nil applier given to `Record` | Run time: `ErrNilApplier`. |
 | A payload the table has no state change for, two state changes for, or a nil state change in the table | Run time: `ErrUnappliedEvent`, `ErrAmbiguousStateChange` or `ErrNilStateChange`, the first time such an event is applied. |
+| A nil handler given to `Subscribe` or `On` | When the application starts: `Subscribe` or `On` returns `ErrNilHandler`. |
 | A nil event or a nil context given to `Publish` | Run time: `ErrNilEvent` or `ErrNilContext`. |
 | A specification given a nil rule or a nil violation | Run time: `ErrInvalidSpecification`, when `SatisfiedBy` is called. |
 
@@ -379,7 +382,7 @@ if err := domainEvents.Subscribe(handler); err != nil {
 got := handler.Events() // a copy, in the order received
 ```
 
-Its zero value is ready, and it is safe for concurrent use.
+Its zero value is ready, and it is safe for concurrent use apart from `Err`, which is set before the handler is used.
 
 ## What the package does not do
 

@@ -68,9 +68,9 @@ type event[P EventNamer] struct {
 // same instant is the event's OccurredAt and the timestamp of its ID.
 //
 // NewEvent returns [ErrNilPayload] when payload is nil or is a nil pointer,
-// map, slice, function or channel, without calling its EventName, and [ErrUnnamedEvent] when
-// payload.EventName() returns the empty string. The event returned with an
-// error is nil.
+// map, slice, function or channel, without calling its EventName, and
+// [ErrUnnamedEvent] when payload.EventName() returns the empty string. The
+// event returned with an error is nil.
 func NewEvent[P EventNamer](payload P, metadata ...Metadata) (Event[P], error) {
 	return newEvent(Entity{}, payload, metadata)
 }

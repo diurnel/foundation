@@ -72,7 +72,7 @@ var (
 	errUnknownInvoice = errors.New("invoice not found")
 )
 
-// paymentAttempt is the answer of a payment provider to a charge.
+// paymentAttempt is the answer of a payment service to a charge.
 type paymentAttempt struct {
 	Approved bool
 	Reason   string
