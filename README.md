@@ -22,6 +22,14 @@ The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the
 | [`marshaling`](marshaling) | Capability package, core | Turns a value into bytes under a name, and a name and bytes back into a value. |
 | [`protobuf`](protobuf) | Adapter module | The protobuf format for `marshaling`. |
 
+## Development
+
+The tasks are in the [Makefile](Makefile) and run over every Go module of the repository. `make help` lists them.
+
+- `make lint` runs [golangci-lint](https://golangci-lint.run) with the rules of [`.golangci.yml`](.golangci.yml) and checks the formatting, without rewriting anything. It needs golangci-lint v2 on the `PATH`. A finding is fixed in the code: suppression directives such as `//nolint` are not accepted, and a repository test fails on any of them. It then runs [strictly](https://github.com/diurnel/strictly), the design checker, once over the whole repository; strictly has no released version yet, so `make lint` expects a build of its repository checked out beside this one (`../strictly/bin/strictly`), or another one given with `make lint STRICTLY=<path>`. `make strictly` runs that check alone.
+- `make check` runs the lint, the build and the tests with the race detector.
+- `make install-githooks` makes git run [`.githooks/pre-commit`](.githooks/pre-commit) in your clone, which refuses a commit that fails `make lint` or does not build.
+
 ## Versioning
 
 The repository has one version number. A release tags every module with it at the same commit.

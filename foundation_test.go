@@ -31,7 +31,7 @@ func readGoMod(t *testing.T) goMod {
 
 	var mod goMod
 	inRequireBlock := false
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		if comment := strings.Index(line, "//"); comment >= 0 {
 			line = line[:comment]
 		}
@@ -73,7 +73,7 @@ func isModuleRoot(dir string) bool {
 // the core, lies in another module of the repository.
 func inNestedModule(rel string) bool {
 	dir := "."
-	for _, element := range strings.Split(rel, "/") {
+	for element := range strings.SplitSeq(rel, "/") {
 		dir = filepath.Join(dir, element)
 		if isModuleRoot(dir) {
 			return true
@@ -81,6 +81,79 @@ func inNestedModule(rel string) bool {
 	}
 
 	return false
+}
+
+// suppressionDirectives returns the texts that make a comment silence a lint
+// finding, for golangci-lint, staticcheck and gosec. Each one is assembled
+// from two halves so that no line of this file holds a whole directive.
+func suppressionDirectives() []string {
+	return []string{
+		"no" + "lint",
+		"lint:" + "ignore",
+		"lint:" + "file-ignore",
+		"#no" + "sec",
+	}
+}
+
+// suppressionIn returns the first suppression directive that text holds, and
+// whether it holds one. The match is on the bare word, wherever it stands, so
+// that neither a space after the comment marker nor a directive placed after
+// other words escapes it.
+func suppressionIn(text string) (string, bool) {
+	for _, directive := range suppressionDirectives() {
+		if strings.Contains(text, directive) {
+			return directive, true
+		}
+	}
+
+	return "", false
+}
+
+// suppression is a line of a Go file that holds a suppression directive.
+type suppression struct {
+	line      int
+	directive string
+}
+
+// suppressionsIn returns the suppression directives of the Go file. Only the
+// comments are searched when the file parses, so a string literal may spell a
+// directive. A file that does not parse, such as a fixture meant not to
+// compile, has every line searched whole instead of being left out.
+func suppressionsIn(t *testing.T, file string) []suppression {
+	t.Helper()
+
+	var found []suppression
+
+	fset := token.NewFileSet()
+	parsed, err := parser.ParseFile(fset, file, nil, parser.ParseComments)
+	if err != nil {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+
+		for index, line := range strings.Split(string(content), "\n") {
+			if directive, ok := suppressionIn(line); ok {
+				found = append(found, suppression{line: index + 1, directive: directive})
+			}
+		}
+
+		return found
+	}
+
+	for _, group := range parsed.Comments {
+		for _, comment := range group.List {
+			first := fset.Position(comment.Pos()).Line
+
+			for index, line := range strings.Split(comment.Text, "\n") {
+				if directive, ok := suppressionIn(line); ok {
+					found = append(found, suppression{line: first + index, directive: directive})
+				}
+			}
+		}
+	}
+
+	return found
 }
 
 func TestRepositoryRules(t *testing.T) {
@@ -153,6 +226,42 @@ func TestRepositoryRules(t *testing.T) {
 			if required != allowedRequirement {
 				t.Errorf("go.mod requires %s; the core may require only %s", required, allowedRequirement)
 			}
+		}
+	})
+
+	t.Run("no Go file suppresses a lint finding", func(t *testing.T) {
+		inspected := 0
+
+		err := filepath.WalkDir(".", func(file string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+
+			if entry.IsDir() {
+				if entry.Name() == ".git" || entry.Name() == ".specs" {
+					return filepath.SkipDir
+				}
+
+				return nil
+			}
+
+			if !strings.HasSuffix(file, ".go") {
+				return nil
+			}
+			inspected++
+
+			for _, found := range suppressionsIn(t, file) {
+				t.Errorf("%s:%d: holds the suppression directive %q; a lint finding is fixed in the code", file, found.line, found.directive)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walking the repository: %v", err)
+		}
+
+		if inspected == 0 {
+			t.Fatalf("inspected no file: the walk of the repository is broken")
 		}
 	})
 }

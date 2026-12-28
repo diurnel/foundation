@@ -35,9 +35,7 @@ func TestConcurrency(t *testing.T) {
 		var wg sync.WaitGroup
 
 		for w := range writers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 
 				for n := range namesPerWriter {
@@ -51,13 +49,11 @@ func TestConcurrency(t *testing.T) {
 						t.Errorf("Register(%q) returned an identifier named %q", name, registeredType.Name())
 					}
 				}
-			}()
+			})
 		}
 
 		for r := range readers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				<-start
 
 				for call := range callsPerReader {
@@ -91,7 +87,7 @@ func TestConcurrency(t *testing.T) {
 						t.Errorf("reader %d, call %d: value through the identifier (-want +got):\n%s", r, call, diff)
 					}
 				}
-			}()
+			})
 		}
 
 		close(start)

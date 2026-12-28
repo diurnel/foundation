@@ -124,7 +124,8 @@ func TestRegister(t *testing.T) {
 	})
 
 	t.Run("MARSH-17 the constructor returns a type that another package can name", func(t *testing.T) {
-		var reg *marshaling.Registry = marshaling.New()
+		reg := marshaling.New()
+		hasType[*marshaling.Registry](&reg)
 
 		if _, err := marshaling.Register[orderPlaced](reg, orderPlacedName, marshaling.NewJSON()); err != nil {
 			t.Fatalf("Register on the constructed registry: %v", err)
@@ -134,6 +135,12 @@ func TestRegister(t *testing.T) {
 		}
 	})
 }
+
+// hasType compiles only when the variable it is given a pointer to has
+// exactly the type T: a pointer to any other type, even one assignable to T,
+// is not a *T. It asserts a public signature at compile time and does nothing
+// at run time.
+func hasType[T any](*T) {}
 
 func TestType(t *testing.T) {
 	t.Run("MARSH-22 a successful registration returns an identifier whose Name is the registered name", func(t *testing.T) {

@@ -1,0 +1,257 @@
+# golangci-lint v2 configuration, shared by every Go module of this repository.
+#
+# `make lint` runs golangci-lint once per module (the root and each directory
+# holding a go.mod) and points every run at this file with --config. An editor
+# that starts golangci-lint inside a nested module finds this file too, by
+# walking up the directories, so nothing here may depend on a Makefile flag.
+version: "2"
+
+run:
+  # Test files are linted like the rest; the exemptions they get are listed
+  # one by one under linters.exclusions.
+  tests: true
+
+issues:
+  # 0 means no limit: every finding is printed, none is hidden.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+
+  enable:
+    # --- Complexity -------------------------------------------------------
+    # Cyclomatic complexity of a function: the number of independent paths.
+    - gocyclo
+    # Cognitive complexity of a function: how hard the nesting is to follow.
+    - gocognit
+    # `if` statements nested too deep; reads better as early returns.
+    - nestif
+
+    # --- Errors -----------------------------------------------------------
+    # `==`, type assertions and %v on errors, which break with wrapped errors.
+    - errorlint
+    # Sentinel errors not named ErrXxx and error types not named XxxError.
+    - errname
+    # `if err != nil { return nil }`: an error checked and then dropped.
+    - nilerr
+    # `if err != nil { return otherErr }` where otherErr is known to be nil.
+    - nilnesserr
+    # `return nil, nil`: the caller cannot tell absence from success.
+    - nilnil
+    # Types that encoding/json cannot encode, and unchecked encoding errors.
+    - errchkjson
+
+    # --- Documentation and naming -----------------------------------------
+    # Godoc practice; the rules are listed in settings.
+    - godoclint
+    # The successor of golint, with its default rule set: naming, receiver
+    # names, error strings, exported symbols, context as first argument.
+    - revive
+    # Common English misspellings in comments and strings.
+    - misspell
+    # A word typed twice in a row ("the the") in comments and strings.
+    - dupword
+    # An identifier that shadows a predeclared one (len, new, error, any).
+    - predeclared
+    # An example without an "Output:" comment: it compiles but never runs.
+    - testableexamples
+
+    # --- Idiom and simplification -----------------------------------------
+    # A wide set of bug, performance and style diagnostics.
+    - gocritic
+    # Constructs that a newer Go version writes more simply (min, max,
+    # slices, maps, range over int, strings.SplitSeq).
+    - modernize
+    # A copy of the loop variable, unnecessary since Go 1.22.
+    - copyloopvar
+    # A three-clause `for` that could be `for i := range n`.
+    - intrange
+    # A literal where the standard library has a constant (http.MethodGet).
+    - usestdlibvars
+    # A type conversion to the type the value already has.
+    - unconvert
+    # A function parameter or result that is never used or always the same.
+    - unparam
+    # An assignment whose value is never read.
+    - wastedassign
+    # fmt.Sprintf where strconv, a concatenation or errors.New does the job.
+    - perfsprint
+    # A slice grown in a loop whose final length was known beforehand.
+    - prealloc
+    # A switch over an enum that leaves a member out.
+    - exhaustive
+    # A type whose methods mix value and pointer receivers.
+    - recvcheck
+    # A package-level variable of another package being reassigned.
+    - reassign
+    # A misspelt or misplaced //go: directive, which the compiler ignores.
+    - gocheckcompilerdirectives
+    # Invisible bidirectional Unicode characters that hide what code does.
+    - bidichk
+
+    # --- Tests ------------------------------------------------------------
+    # A test helper that does not start with t.Helper().
+    - thelper
+    # t.Parallel() used in a subtest but not in its parent, or the reverse.
+    - tparallel
+    # os.MkdirTemp, os.Setenv, context.Background where testing has t.TempDir,
+    # t.Setenv, t.Context.
+    - usetesting
+
+    # --- Architecture and hygiene -----------------------------------------
+    # Imports allowed in the core; the rules are in settings.
+    - depguard
+    # No suppression directive is allowed in this repository: a finding is
+    # fixed in the code. The two linters below are kept so that a directive,
+    # if one ever appears, is itself a finding where golangci-lint can make
+    # it one. The complete gate is the repository rule "no Go file suppresses
+    # a lint finding" in foundation_test.go, which no directive can silence.
+    #
+    # An ill-formed, unspecific, unexplained or unused //nolint.
+    - nolintlint
+    # A comment that starts with a suppression directive; the keywords are in
+    # settings.
+    - godox
+
+  settings:
+    gocyclo:
+      # A function is reported when its complexity is GREATER than this
+      # value: 10 passes, 11 fails.
+      min-complexity: 10
+
+    gocognit:
+      # Same comparison as gocyclo: 10 passes, 11 fails.
+      min-complexity: 10
+
+    nestif:
+      # The default is 5; 4 flags an `if` holding two more levels of `if`.
+      min-complexity: 4
+
+    govet:
+      # Every analyzer of `go vet` and the optional ones, except
+      # fieldalignment: it asks to reorder struct fields to save bytes, which
+      # costs readability and gains nothing in this code.
+      enable-all: true
+      disable:
+        - fieldalignment
+
+    errorlint:
+      errorf: true
+      errorf-multi: true
+      asserts: true
+      comparison: true
+
+    godoclint:
+      # The rules are named one by one, so that an upgrade of golangci-lint
+      # does not turn on a rule nobody chose.
+      default: none
+      enable:
+        # A package has its doc comment in one file only.
+        - single-pkg-doc
+        # Every package has a doc comment.
+        - require-pkg-doc
+        # A doc comment starts with the name of what it documents.
+        - start-with-name
+        # Every exported symbol has a doc comment.
+        - require-doc
+        # A deprecation notice is written "Deprecated: " as the tools expect.
+        - deprecated
+        # A link definition in a doc comment is referenced by the text.
+        - no-unused-link
+
+    exhaustive:
+      # A `default:` case counts as handling the members left out.
+      default-signifies-exhaustive: true
+
+    nolintlint:
+      # No //nolint is allowed at all. golangci-lint has no option that
+      # reports every directive or that ignores them, so nolintlint cannot
+      # forbid a well-formed one; its strictest settings stay on so that any
+      # other directive is a finding.
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+    godox:
+      # godox reports a comment that starts with one of its keywords. The
+      # default keywords (TODO, BUG, FIXME) are replaced by the suppression
+      # directives, so a directive is a finding of its own. A directive that
+      # names godox or every linter silences this finding too, which is why
+      # the repository rule in foundation_test.go is the gate.
+      keywords:
+        - nolint
+        - "lint:ignore"
+        - "lint:file-ignore"
+        - "#nosec"
+
+    depguard:
+      # "Non-test code in the core MUST import only the Go standard library."
+      #
+      # An adapter is its own Go module and imports the technology it adapts,
+      # so its directory is left out of both rules. The exemption is a path
+      # condition rather than a flag passed by `make lint`, so that the rule
+      # also holds when golangci-lint is started by an editor or by hand
+      # inside a module. Add one `!**/<adapter>/**` line to each rule when an
+      # adapter module is created.
+      rules:
+        core:
+          list-mode: strict
+          files:
+            - "!$test"
+            - "!**/protobuf/**"
+          allow:
+            - $gostd
+            - github.com/diurnel/foundation
+        core-tests:
+          list-mode: strict
+          files:
+            - $test
+            - "!**/protobuf/**"
+          allow:
+            - $gostd
+            - github.com/diurnel/foundation
+            - github.com/google/go-cmp
+
+  exclusions:
+    # Generated files are recognised by the standard "Code generated ... DO
+    # NOT EDIT." header only.
+    generated: strict
+    paths:
+      # Fixtures, one of which is meant not to compile.
+      - testdata
+    rules:
+      # A table-driven test is long and branchy by nature, and its functions
+      # are named after what they verify instead of being documented.
+      - path: _test\.go$
+        linters:
+          - gocyclo
+          - gocognit
+          - nestif
+          - godoclint
+
+formatters:
+  enable:
+    # gofmt with -s: the canonical layout, plus the simplifications it knows.
+    - gofmt
+    # A stricter gofmt: no empty line at the start or end of a block, grouped
+    # declarations, octal literals as 0o. It rewrites nothing gofmt accepts
+    # into something gofmt rejects.
+    - gofumpt
+    # Imports sorted and grouped: standard library, third parties, this
+    # repository.
+    - goimports
+  settings:
+    gofmt:
+      simplify: true
+    gofumpt:
+      # Each module is formatted in its own run; this prefix covers them all.
+      module-path: github.com/diurnel/foundation
+    goimports:
+      local-prefixes:
+        - github.com/diurnel/foundation
+  exclusions:
+    generated: strict
+    paths:
+      - testdata
