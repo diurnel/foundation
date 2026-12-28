@@ -15,7 +15,8 @@ The architecture this code serves is specified in [diurnel/arch-spec](https://gi
 - An API SHOULD use type parameters wherever they fit, in place of `any` with reflection or a type assertion left to the caller.
 - Packages live at the repository root, without a `pkg/` directory.
 - Each package MUST carry a `doc.go`, an `example_test.go` and, for conceptual material, its own `docs/` directory.
-- Tests MUST use the `testing` package and `go-cmp`; test doubles are hand-written fakes in a `<package>test` package.
+- Tests MUST use the `testing` package and `go-cmp`.
+- A `<package>test` package MUST hold only the hand-written test doubles that other packages use when they test against the package; a double that only the package's own tests use MUST stay in those tests, unexported.
 - `make lint` MUST pass before a commit. A lint finding MUST be fixed in the code: a suppression directive (`//nolint`, `//lint:ignore`, `//lint:file-ignore`, `#nosec`) or an exclusion added to `.golangci.yml` to silence a finding MUST NOT be used.
 
 ## Porting a package
