@@ -23,18 +23,23 @@ var (
 	// called, and the events were not looked at.
 	ErrNilContext = errors.New("ddd: context is nil")
 
-	// ErrNilPayload reports a nil payload given to NewEvent, to Record or to
-	// Apply of a [StateChanges] table: a nil interface, or a nil pointer,
-	// function, map, slice or channel held as the payload. Apply also
-	// returns it for a nil event, or a nil pointer held as the event. No
-	// event was created, nothing was recorded and no state change was
-	// applied.
+	// ErrNilPayload reports a nil payload given to NewEvent, to
+	// RestoreEvent, to Record or to Apply of a [StateChanges] table: a nil
+	// interface, or a nil pointer, function, map, slice or channel held as
+	// the payload. Apply also returns it for a nil event, or a nil pointer
+	// held as the event. No event was created, nothing was recorded and no
+	// state change was applied.
 	ErrNilPayload = errors.New("ddd: payload is nil")
 
-	// ErrUnnamedEvent reports a payload given to NewEvent or to Record
-	// whose EventName returns the empty string. No event was created and
-	// nothing was recorded.
+	// ErrUnnamedEvent reports a payload given to NewEvent, to RestoreEvent
+	// or to Record whose EventName returns the empty string. No event was
+	// created and nothing was recorded.
 	ErrUnnamedEvent = errors.New("ddd: event has no name")
+
+	// ErrIncompleteEvent reports an [EventRecord] given to RestoreEvent
+	// whose ID is empty or whose OccurredAt is the zero time. No event was
+	// restored.
+	ErrIncompleteEvent = errors.New("ddd: event is incomplete")
 
 	// ErrInvalidSpecification reports a specification that cannot decide:
 	// the zero value, a nil specification, or one that was built or

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/diurnel/foundation/ddd"
 )
@@ -367,6 +368,52 @@ func ExampleAggregate_CommitEvents() {
 	// Output:
 	// billing.InvoiceIssued of billing.Invoice INV-1: {Amount:250}
 	// billing.InvoicePaid of billing.Invoice INV-1: {Amount:250}
+	// 0
+}
+
+// invoiceRow is what a store kept of an event of an invoice.
+type invoiceRow struct {
+	ID         string
+	Payload    invoiceEvent
+	OccurredAt time.Time
+}
+
+// A repository loads an invoice: it restores each stored event of the
+// invoice and gives it to ApplyEvent, which changes the state and records
+// nothing, so the loaded invoice has no uncommitted event.
+func ExampleRestoreEvent() {
+	issuedAt := time.Date(2026, time.March, 4, 10, 0, 0, 0, time.UTC)
+	paidAt := issuedAt.Add(24 * time.Hour)
+
+	rows := []invoiceRow{
+		{ID: "evt-1", Payload: invoiceIssued{Amount: 250}, OccurredAt: issuedAt},
+		{ID: "evt-2", Payload: invoicePaid{Amount: 250}, OccurredAt: paidAt},
+	}
+
+	loaded := &invoice{Aggregate: ddd.NewAggregate[invoiceEvent]("INV-1", "billing.Invoice")}
+
+	for _, row := range rows {
+		event, err := ddd.RestoreEvent(row.Payload, ddd.EventRecord{
+			ID:         row.ID,
+			Aggregate:  ddd.NewEntity(loaded.ID(), loaded.Name()),
+			OccurredAt: row.OccurredAt,
+		})
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		if err := loaded.ApplyEvent(event); err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+
+	fmt.Println(loaded.amount, loaded.paid, loaded.outstanding())
+	fmt.Println(len(loaded.UncommittedEvents()))
+
+	// Output:
+	// 250 250 0
 	// 0
 }
 

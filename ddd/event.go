@@ -22,11 +22,12 @@ type EventNamer interface {
 // type P.
 //
 // A handler of Event[P] reads the payload with no type assertion. The
-// package supplies the implementation that [NewEvent] and
-// [Aggregate.Record] return; a store or an adapter may supply its own.
+// package supplies the implementation that [NewEvent], [Aggregate.Record]
+// and [RestoreEvent] return; a store or an adapter may supply its own.
 type Event[P any] interface {
-	// ID returns the identifier of the event, a UUID version 7 in its
-	// 36-character lowercase text form.
+	// ID returns the identifier of the event: a UUID version 7 in its
+	// 36-character lowercase text form when NewEvent or Record created the
+	// event, or the ID its record gave when RestoreEvent restored it.
 	ID() string
 	// EventName returns the name of the event, the one its payload gives.
 	EventName() string
@@ -79,12 +80,8 @@ func NewEvent[P EventNamer](payload P, metadata ...Metadata) (Event[P], error) {
 // aggregate. The metadata of the event is a new map and the given slice is
 // only read.
 func newEvent[P EventNamer](aggregate Entity, payload P, metadata []Metadata) (Event[P], error) {
-	if isNil(payload) {
-		return nil, ErrNilPayload
-	}
-
-	if payload.EventName() == "" {
-		return nil, ErrUnnamedEvent
+	if err := checkPayload(payload); err != nil {
+		return nil, err
 	}
 
 	now := time.Now()
@@ -103,11 +100,77 @@ func newEvent[P EventNamer](aggregate Entity, payload P, metadata []Metadata) (E
 	}, nil
 }
 
+// EventRecord holds what a store kept of an event besides its payload:
+// everything [RestoreEvent] needs to rebuild it.
+type EventRecord struct {
+	// ID is the identifier the event was created with.
+	ID string
+	// Aggregate identifies the aggregate that recorded the event. The zero
+	// Entity stands for an event no aggregate recorded, one [NewEvent]
+	// created.
+	Aggregate Entity
+	// Metadata is the metadata of the event. Nil stands for none.
+	Metadata Metadata
+	// OccurredAt is the instant the event was created.
+	OccurredAt time.Time
+}
+
+// RestoreEvent rebuilds an event created before from its payload and what
+// a store kept of it. The event returned has the ID, the aggregate, the
+// metadata and the instant of record, and the name payload.EventName()
+// returns.
+//
+// RestoreEvent creates no ID and reads no clock. It does not check that
+// the ID is a UUID version 7, since a store may hold events whose IDs were
+// created elsewhere. The metadata of record is copied into the event, so a
+// later change to record.Metadata does not reach it.
+//
+// A repository that loads an aggregate gives each restored event to the
+// aggregate's ApplyEvent, never to [Aggregate.Record], which would record
+// a new event that the next save writes again.
+//
+// RestoreEvent returns [ErrNilPayload] when payload is nil or is a nil
+// pointer, map, slice, function or channel, without calling its EventName;
+// [ErrUnnamedEvent] when payload.EventName() returns the empty string; and
+// [ErrIncompleteEvent] when record has an empty ID or a zero OccurredAt.
+// The event returned with an error is nil.
+func RestoreEvent[P EventNamer](payload P, record EventRecord) (Event[P], error) {
+	if err := checkPayload(payload); err != nil {
+		return nil, err
+	}
+
+	if record.ID == "" || record.OccurredAt.IsZero() {
+		return nil, ErrIncompleteEvent
+	}
+
+	return event[P]{
+		id:         record.ID,
+		payload:    payload,
+		metadata:   record.Metadata.clone(),
+		occurredAt: record.OccurredAt,
+		aggregate:  record.Aggregate,
+	}, nil
+}
+
+// checkPayload returns [ErrNilPayload] when payload is nil, without calling
+// its EventName, and [ErrUnnamedEvent] when its EventName is empty.
+func checkPayload(payload EventNamer) error {
+	if isNil(payload) {
+		return ErrNilPayload
+	}
+
+	if payload.EventName() == "" {
+		return ErrUnnamedEvent
+	}
+
+	return nil
+}
+
 // ID returns the identifier of the event.
 func (e event[P]) ID() string { return e.id }
 
-// EventName returns the name the payload gives. NewEvent and Record
-// refuse a payload whose name is empty, so it is never empty.
+// EventName returns the name the payload gives. NewEvent, Record and
+// RestoreEvent refuse a payload whose name is empty, so it is never empty.
 func (e event[P]) EventName() string { return e.payload.EventName() }
 
 // Payload returns the payload the event was created with.

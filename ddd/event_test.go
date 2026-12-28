@@ -318,3 +318,183 @@ func TestNewEvent(t *testing.T) {
 		}
 	})
 }
+
+// methods holds what the seven methods of an event return, so that two
+// events can be compared method by method. Record holds what ID,
+// AggregateID, AggregateName, Metadata and OccurredAt return.
+type methods[P any] struct {
+	EventName string
+	Payload   P
+	Record    ddd.EventRecord
+}
+
+// methodsOf returns what the seven methods of event return.
+func methodsOf[P any](event ddd.Event[P]) methods[P] {
+	return methods[P]{
+		EventName: event.EventName(),
+		Payload:   event.Payload(),
+		Record:    recordOf(event),
+	}
+}
+
+// compareEntities lets cmp compare two entities, whose fields are
+// unexported, by the ID and name they return.
+var compareEntities = cmp.Comparer(func(a, b ddd.Entity) bool {
+	return a.ID() == b.ID() && a.Name() == b.Name()
+})
+
+// recordOf returns what a store keeps of event besides its payload.
+func recordOf[P any](event ddd.Event[P]) ddd.EventRecord {
+	return ddd.EventRecord{
+		ID:         event.ID(),
+		Aggregate:  ddd.NewEntity(event.AggregateID(), event.AggregateName()),
+		Metadata:   event.Metadata(),
+		OccurredAt: event.OccurredAt(),
+	}
+}
+
+// mustRestore returns the event RestoreEvent rebuilds, and stops the test
+// when RestoreEvent returns an error.
+func mustRestore[P ddd.EventNamer](t *testing.T, payload P, stored ddd.EventRecord) ddd.Event[P] {
+	t.Helper()
+
+	event, err := ddd.RestoreEvent(payload, stored)
+	if err != nil {
+		t.Fatalf("RestoreEvent(%#v, %#v): %v", payload, stored, err)
+	}
+
+	return event
+}
+
+func TestRestoreEvent(t *testing.T) {
+	occurredAt := time.Date(2026, time.March, 4, 10, 30, 0, 0, time.UTC)
+
+	t.Run("DDD-76 restores the ID, instant, aggregate and metadata of the record", func(t *testing.T) {
+		payload := orderPlaced{Total: 42}
+		record := ddd.EventRecord{
+			ID:         "evt-from-another-store",
+			Aggregate:  ddd.NewEntity(orderID, orderName),
+			Metadata:   ddd.Metadata{correlationID: "c-1"},
+			OccurredAt: occurredAt,
+		}
+
+		event := mustRestore(t, payload, record)
+
+		want := methods[orderPlaced]{
+			EventName: orderPlacedName,
+			Payload:   payload,
+			Record: ddd.EventRecord{
+				ID:         "evt-from-another-store",
+				Aggregate:  ddd.NewEntity(orderID, orderName),
+				Metadata:   ddd.Metadata{correlationID: "c-1"},
+				OccurredAt: occurredAt,
+			},
+		}
+		if diff := cmp.Diff(want, methodsOf(event), compareEntities); diff != "" {
+			t.Errorf("restored event (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("DDD-77 restores an event recorded by an aggregate as the original", func(t *testing.T) {
+		original := record(t, newOrder(orderID), orderPlaced{Total: 42}, ddd.Metadata{correlationID: "c-1"})
+
+		restored := mustRestore(t, original.Payload(), recordOf(original))
+
+		if diff := cmp.Diff(methodsOf(original), methodsOf(restored), compareEntities); diff != "" {
+			t.Errorf("restored event against the original (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("DDD-77 restores an event no aggregate recorded as the original", func(t *testing.T) {
+		original := mustEvent(t, notice{Name: orderShippedName, Text: "tracking-1"})
+
+		restored := mustRestore(t, original.Payload(), recordOf(original))
+
+		if diff := cmp.Diff(methodsOf(original), methodsOf(restored), compareEntities); diff != "" {
+			t.Errorf("restored event against the original (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("DDD-78 refuses a record with an empty ID or a zero instant", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			record ddd.EventRecord
+		}{
+			{"refuses an empty ID", ddd.EventRecord{OccurredAt: occurredAt}},
+			{"refuses a zero OccurredAt", ddd.EventRecord{ID: "evt-1"}},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				event, err := ddd.RestoreEvent(orderPlaced{Total: 42}, tt.record)
+				if !errors.Is(err, ddd.ErrIncompleteEvent) {
+					t.Errorf("RestoreEvent error = %v, want one matching %v", err, ddd.ErrIncompleteEvent)
+				}
+				if event != nil {
+					t.Errorf("RestoreEvent returned the event %v, want nil", event)
+				}
+			})
+		}
+	})
+
+	t.Run("DDD-79 refuses a nil payload, a nil pointer held as the payload and an unnamed payload", func(t *testing.T) {
+		var (
+			nilInterface orderEvent
+			nilPointer   *orderDrafted
+		)
+		complete := ddd.EventRecord{ID: "evt-1", OccurredAt: occurredAt}
+
+		event, err := ddd.RestoreEvent(nilInterface, complete)
+		if !errors.Is(err, ddd.ErrNilPayload) {
+			t.Errorf("RestoreEvent(nil interface) error = %v, want one matching %v", err, ddd.ErrNilPayload)
+		}
+		if event != nil {
+			t.Errorf("RestoreEvent(nil interface) returned the event %v, want nil", event)
+		}
+
+		pointer, err := ddd.RestoreEvent(nilPointer, complete)
+		if !errors.Is(err, ddd.ErrNilPayload) {
+			t.Errorf("RestoreEvent(nil pointer) error = %v, want one matching %v", err, ddd.ErrNilPayload)
+		}
+		if pointer != nil {
+			t.Errorf("RestoreEvent(nil pointer) returned the event %v, want nil", pointer)
+		}
+
+		unnamed, err := ddd.RestoreEvent(notice{Text: "no name"}, complete)
+		if !errors.Is(err, ddd.ErrUnnamedEvent) {
+			t.Errorf("RestoreEvent(unnamed payload) error = %v, want one matching %v", err, ddd.ErrUnnamedEvent)
+		}
+		if unnamed != nil {
+			t.Errorf("RestoreEvent(unnamed payload) returned the event %v, want nil", unnamed)
+		}
+	})
+
+	t.Run("DDD-80 keeps its metadata after the record's and the returned map were changed", func(t *testing.T) {
+		given := ddd.Metadata{correlationID: "c-1", "tenant": "acme"}
+		event := mustRestore(t, orderPlaced{Total: 42}, ddd.EventRecord{ID: "evt-1", Metadata: given, OccurredAt: occurredAt})
+
+		given.Set("tenant", "globex")
+		given.Del(correlationID)
+
+		returned := event.Metadata()
+		returned.Set("added", true)
+		returned.Del("tenant")
+
+		want := ddd.Metadata{correlationID: "c-1", "tenant": "acme"}
+		if diff := cmp.Diff(want, event.Metadata()); diff != "" {
+			t.Errorf("Metadata after the maps changed (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("DDD-80 gives an event restored with no metadata an empty map that is not nil", func(t *testing.T) {
+		event := mustRestore(t, orderPlaced{Total: 42}, ddd.EventRecord{ID: "evt-1", OccurredAt: occurredAt})
+
+		got := event.Metadata()
+		if got == nil {
+			t.Fatal("Metadata() = nil, want an empty map")
+		}
+		if diff := cmp.Diff(ddd.Metadata{}, got); diff != "" {
+			t.Errorf("Metadata (-want +got):\n%s", diff)
+		}
+	})
+}

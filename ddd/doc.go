@@ -79,8 +79,8 @@
 // known only when the program runs, and Go has no constraint that says one
 // type parameter can be assigned to another: a nil payload, an empty event
 // name, a nil applier, a payload the table has no state change for or two
-// state changes for, a table that holds a nil state change, a nil event, a
-// nil context, and an invalid specification.
+// state changes for, a table that holds a nil state change, an incomplete
+// event record, a nil event, a nil context, and an invalid specification.
 //
 // # Errors
 //
@@ -88,6 +88,8 @@
 //
 //   - [ErrNilPayload]: a nil payload, or a nil event given to the table.
 //   - [ErrUnnamedEvent]: a payload whose EventName is empty.
+//   - [ErrIncompleteEvent]: a record with no ID or no instant given to
+//     [RestoreEvent].
 //   - [ErrNilApplier]: a nil [EventApplier] given to Record.
 //   - [ErrUnappliedEvent]: a payload no entry of the table accepts.
 //   - [ErrAmbiguousStateChange]: a payload two entries of the table accept.
