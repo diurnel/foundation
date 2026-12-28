@@ -35,6 +35,7 @@ The caller names the files or the package to review, and may name the requiremen
 - `calisthenics/one-level-indentation`: one level of control block per function. A loop holds no `if`, `switch` or nested loop; the body calls a method or a helper that holds the condition.
 - `calisthenics/no-else`: guard clauses that return early take the place of `else`.
 - `calisthenics/first-class-collections`: a slice or map that carries behaviour gets a named type, and the behaviour lives in methods of that type.
+- `calisthenics/max-instance-variables` (`max_fields: 5`): a struct declares at most five fields; past that, the fields that change together become a type of their own. `.strictly.yaml` holds the configuration.
 - `demeter/train-wreck`: one hop through a collaborator (`a.b()`, never `a.b().c()`); ask the collaborator for what you need.
 
 When a simpler shape breaks one of these, suggest the shape that keeps them: for example, a loop that counts matches and remembers one becomes a fold over a small value type, `acc = acc.with(entry)`, with the condition inside `with`.

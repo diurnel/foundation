@@ -1,0 +1,30 @@
+# Configuration of strictly, the design checker that make lint runs.
+# The axioms that apply are written out, so that a new version of strictly
+# that changes its defaults does not change this gate. A struct holds at most
+# five fields: past that it gathers more than one concept.
+
+# Test files are left out, as the test exemptions of .golangci.yml.
+tests: false
+
+axioms:
+  demeter/train-wreck:
+    enabled: true
+    max_depth: 1
+  calisthenics/one-level-indentation:
+    enabled: true
+    max_depth: 1
+  calisthenics/no-else:
+    enabled: true
+  calisthenics/first-class-collections:
+    enabled: true
+  calisthenics/max-instance-variables:
+    enabled: true
+    max_fields: 5
+  calisthenics/no-getters-setters:
+    enabled: false
+  calisthenics/wrap-primitives:
+    enabled: false
+  calisthenics/no-abbreviations:
+    enabled: false
+  calisthenics/small-entities:
+    enabled: false
