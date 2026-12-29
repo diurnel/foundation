@@ -59,4 +59,6 @@ One entry per finding, most severe first:
 - What the code does, and the suggested change in one or two lines of code or prose.
 - Severity: **convention** (breaks a rule above) or **suggestion** (idiomatic improvement the rules leave open).
 
+Whether the documentation still tells the truth about the change is the `docs-reviewer` agent's review, not yours.
+
 End with the files reviewed. When nothing breaks a rule, say so in one line and list the files.
