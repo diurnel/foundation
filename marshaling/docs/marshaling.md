@@ -21,7 +21,7 @@ reg := marshaling.New()
 placed, err := marshaling.Register[OrderPlaced](reg, "ordering.OrderPlaced", marshaling.NewJSON())
 ```
 
-A type that has the method `Key() string` can name itself. `RegisterKeyed[OrderPlaced](reg, format)` registers it under the string `Key` returns. The method may have a value or a pointer receiver.
+A type that has the method `Key() string`, the interface `Keyed`, can name itself. `RegisterKeyed[OrderPlaced](reg, format)` registers it under the string `Key` returns. The method may have a value or a pointer receiver.
 
 ## Two ways to marshal and unmarshal
 
@@ -68,12 +68,20 @@ The identifier delegates to the by-name path, so both return the same bytes and 
 
 ## Plugging in a format
 
-A format implements `Format`:
+A format implements `Format`, which embeds the two halves `Marshaler` and `Unmarshaler`:
 
 ```go
-type Format interface {
+type Marshaler interface {
 	Marshal(v any) ([]byte, error)
+}
+
+type Unmarshaler interface {
 	Unmarshal(data []byte, v any) error
+}
+
+type Format interface {
+	Marshaler
+	Unmarshaler
 }
 ```
 
@@ -89,7 +97,7 @@ type TypeChecker interface {
 
 Registration calls `CheckType` once, with a pointer to a zero value of the type. If it returns an error, the registration fails and nothing is registered. The mistake shows when the application starts, not when the first value is marshaled.
 
-The core imports only the standard library, so a format that needs a third-party library lives in an adapter module. The `protobuf` adapter is one.
+The core imports only the standard library, so a format that needs a third-party library lives in an adapter, a Go module of its own. The `protobuf` adapter is one.
 
 ## Errors
 

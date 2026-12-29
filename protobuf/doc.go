@@ -1,7 +1,7 @@
 // Package protobuf is the adapter that provides protobuf as a
 // [marshaling.Format].
 //
-// It lives in its own module, so the protobuf library reaches only those who
+// It lives in its own Go module, so the protobuf library reaches only those who
 // import it. Register a generated message type with [NewFormat] and use the
 // registry as with any other format:
 //

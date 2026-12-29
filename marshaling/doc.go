@@ -26,8 +26,8 @@
 // # Formats
 //
 // [JSON] is the format of encoding/json with its default behaviour. Any other
-// encoding is a [Format] supplied by the caller or by an adapter module. A
-// format that encodes only some types also implements [TypeChecker], and the
+// encoding is a [Format] supplied by the caller or by an adapter. A format
+// that encodes only some types also implements [TypeChecker], and the
 // registration of a type it refuses fails.
 //
 // # Errors
