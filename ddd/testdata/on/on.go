@@ -9,7 +9,7 @@ import (
 	"github.com/diurnel/foundation/ddd"
 )
 
-// OrderEvent is what an order records.
+// OrderEvent is the interface of the facts of an order.
 type OrderEvent interface {
 	ddd.EventNamer
 }

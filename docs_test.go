@@ -266,7 +266,7 @@ func readText(t *testing.T, file string) string {
 }
 
 // wordPattern matches an identifier and the identifiers it is qualified
-// with, such as ddd.Apply or dddtest.Handler.
+// with, such as ddd.On or dddtest.Handler.
 var wordPattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*`)
 
 // wordsIn returns the set of words of text: each identifier, and each

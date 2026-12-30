@@ -68,38 +68,6 @@ func TestCompile(t *testing.T) {
 		)
 	})
 
-	t.Run("DDD-49 a payload of the aggregate's event type compiles as an argument of Record", func(t *testing.T) {
-		mustBuild(t, "./testdata/record")
-	})
-
-	t.Run("DDD-49 a payload that does not implement the aggregate's event type fails to compile at Record", func(t *testing.T) {
-		mustNotBuild(
-			t,
-			"./testdata/recordmismatch",
-			"recordmismatch.go",
-			"cannot use InvoicePaid{",
-			"as OrderEvent value in argument to o.Record",
-			"InvoicePaid does not implement OrderEvent",
-			"missing method orderEvent",
-		)
-	})
-
-	t.Run("DDD-72 a value with no ApplyEvent method fails to compile as the EventApplier of Record", func(t *testing.T) {
-		mustNotBuild(
-			t,
-			"./testdata/recordunapplied",
-			"recordunapplied.go",
-			"cannot use o (variable of type *order)",
-			"as ddd.EventApplier[OrderEvent] value in argument to o.Record",
-			"*order does not implement ddd.EventApplier[OrderEvent]",
-			"missing method ApplyEvent",
-		)
-	})
-
-	t.Run("DDD-50 the payload of an uncommitted event compiles as the aggregate's event type with no type assertion", func(t *testing.T) {
-		mustBuild(t, "./testdata/payload")
-	})
-
 	t.Run("DDD-56 On compiles with a dispatcher and a handler function and no explicit type argument", func(t *testing.T) {
 		mustBuild(t, "./testdata/on")
 	})
@@ -120,29 +88,15 @@ func TestCompile(t *testing.T) {
 		)
 	})
 
-	t.Run("DDD-68 Apply compiles with a method expression of the aggregate and no explicit type argument", func(t *testing.T) {
-		mustBuild(t, "./testdata/apply")
-	})
-
-	t.Run("DDD-68 Apply fails to compile with a method whose payload type has no EventName method", func(t *testing.T) {
+	t.Run("DDD-60 a payload with no EventName method fails to compile at NewAggregateEvent", func(t *testing.T) {
 		mustNotBuild(
 			t,
-			"./testdata/applyunnamed",
-			"applyunnamed.go",
-			"in call to ddd.Apply",
-			"InvoiceIssued",
+			"./testdata/aggregateunnamed",
+			"aggregateunnamed.go",
+			"in call to ddd.NewAggregateEvent",
+			"OrderPlaced",
 			"does not satisfy ddd.EventNamer",
 			"missing method EventName",
-		)
-	})
-
-	t.Run("DDD-75 Apply of a table declared with NewStateChanges[E] fails to compile with an event of another event type", func(t *testing.T) {
-		mustNotBuild(
-			t,
-			"./testdata/applyforeign",
-			"applyforeign.go",
-			"cannot use event (variable of interface type ddd.Event[OrderEvent])",
-			"as ddd.Event[InvoiceEvent] value in argument to invoiceStateChanges.Apply",
 		)
 	})
 }

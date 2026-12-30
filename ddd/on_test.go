@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/diurnel/foundation/ddd"
 )
@@ -40,34 +41,34 @@ type reasoned interface {
 	reason() string
 }
 
-// reason returns the reason the order was cancelled for.
-func (c orderCancelled) reason() string { return c.Reason }
-
-// orderRefused is the payload of the event of a refused order.
-type orderRefused struct {
-	Reason string
+// reasonedOrderEvent is a fact of the order that carries a reason.
+type reasonedOrderEvent interface {
+	orderEvent
+	reasoned
 }
 
-// EventName returns the name of the event.
-func (orderRefused) EventName() string { return "ordering.OrderRefused" }
+// reason returns the reason the order was cancelled for.
+func (c orderCancelled) reason() string { return c.Reason }
 
 // reason returns the reason the order was refused for.
 func (r orderRefused) reason() string { return r.Reason }
 
-// placedThenCancelled returns an order that recorded an orderPlaced and
-// then an orderCancelled.
-func placedThenCancelled(t *testing.T) *order {
+// placedThenCancelled returns the events of an order that was placed and
+// then cancelled, each wrapping the fact its domain method returned.
+func placedThenCancelled(t *testing.T) []ddd.Event[orderEvent] {
 	t.Helper()
 
 	o := newOrder(orderID)
-	if _, err := o.place(250); err != nil {
+	placed, err := o.place(250)
+	if err != nil {
 		t.Fatalf("place: %v", err)
 	}
-	if _, err := o.cancel("out of stock"); err != nil {
+	cancelled, err := o.cancel("out of stock")
+	if err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 
-	return o
+	return []ddd.Event[orderEvent]{recorded(t, placed), recorded(t, cancelled)}
 }
 
 // cancelledContext returns a context that is already cancelled. A publish
@@ -85,8 +86,7 @@ func cancelledContext(t *testing.T) context.Context {
 
 func TestOn(t *testing.T) {
 	t.Run("DDD-51 calls the handler once with the payload typed and the rest of the published event", func(t *testing.T) {
-		o := newOrder(orderID)
-		published := record(t, o, orderPlaced{Total: 250}, ddd.Metadata{correlationID: "c-1"})
+		published := recorded(t, orderPlaced{Total: 250}, ddd.Metadata{correlationID: "c-1"})
 
 		var got []seen
 		var payloads []orderPlaced
@@ -101,7 +101,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		if err := dispatcher.Publish(t.Context(), o.UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), published); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -137,7 +137,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		if err := dispatcher.Publish(ctx, placedThenCancelled(t).UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(ctx, placedThenCancelled(t)...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -147,16 +147,11 @@ func TestOn(t *testing.T) {
 	})
 
 	t.Run("DDD-51 calls a handler of an interface for every payload that implements it", func(t *testing.T) {
-		o := placedThenCancelled(t)
-		record(t, o, orderRefused{Reason: "no credit"})
+		events := append(placedThenCancelled(t), recorded(t, orderRefused{Reason: "no credit"}))
 
 		var got []string
 		dispatcher := ddd.NewEventDispatcher[orderEvent]()
-		err := ddd.On(dispatcher, func(_ context.Context, event ddd.Event[interface {
-			orderEvent
-			reasoned
-		}],
-		) error {
+		err := ddd.On(dispatcher, func(_ context.Context, event ddd.Event[reasonedOrderEvent]) error {
 			got = append(got, event.EventName()+":"+event.Payload().reason())
 
 			return nil
@@ -165,7 +160,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		if err := dispatcher.Publish(t.Context(), o.UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), events...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -179,7 +174,7 @@ func TestOn(t *testing.T) {
 	})
 
 	t.Run("DDD-51 calls a handler of the dispatcher's own event type for every event", func(t *testing.T) {
-		o := placedThenCancelled(t)
+		events := placedThenCancelled(t)
 
 		var got []string
 		dispatcher := ddd.NewEventDispatcher[orderEvent]()
@@ -192,7 +187,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		if err := dispatcher.Publish(t.Context(), o.UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), events...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -202,8 +197,7 @@ func TestOn(t *testing.T) {
 	})
 
 	t.Run("DDD-52 does not call the handler for a payload of another type", func(t *testing.T) {
-		o := placedThenCancelled(t)
-		record(t, o, orderShipped{Tracking: "T-1"})
+		events := append(placedThenCancelled(t), recorded(t, orderShipped{Tracking: "T-1"}))
 
 		var placed []orderPlaced
 		var cancelled []orderCancelled
@@ -225,7 +219,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On(orderCancelled): %v", err)
 		}
 
-		if err := dispatcher.Publish(t.Context(), o.UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), events...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -249,9 +243,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		o := newOrder(orderID)
-		record(t, o, notice{Name: orderPlacedName, Text: "same name, another type"})
-		if err := dispatcher.Publish(t.Context(), o.UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), recorded(t, notice{Name: orderPlacedName, Text: "same name, another type"})); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -275,14 +267,14 @@ func TestOn(t *testing.T) {
 			t.Errorf("message differs (-want +got):\n%s", diff)
 		}
 
-		if err := dispatcher.Publish(t.Context(), placedThenCancelled(t).UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), placedThenCancelled(t)...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 		if calls != 0 {
 			t.Errorf("handler called %d times, want 0", calls)
 		}
-		if err := dispatcher.Publish(cancelledContext(t), placedThenCancelled(t).UncommittedEvents()...); err != nil {
-			t.Errorf("Publish on a cancelled context = %v, want nil: a handler is subscribed", err)
+		if err := dispatcher.Publish(cancelledContext(t), placedThenCancelled(t)...); err != nil {
+			t.Errorf("Publish on a cancelled context = %v, want nil: nothing may be subscribed", err)
 		}
 	})
 
@@ -305,7 +297,59 @@ func TestOn(t *testing.T) {
 			t.Errorf("handler called %d times, want 0", calls)
 		}
 		if err := dispatcher.Publish(cancelledContext(t), mustEvent(t, notice{Name: orderPlacedName})); err != nil {
-			t.Errorf("Publish on a cancelled context = %v, want nil: a handler is subscribed", err)
+			t.Errorf("Publish on a cancelled context = %v, want nil: nothing may be subscribed", err)
+		}
+	})
+
+	t.Run("DDD-53 returns ErrForeignEvent for an interface wider than the dispatcher's event type and subscribes nothing", func(t *testing.T) {
+		calls := 0
+		dispatcher := ddd.NewEventDispatcher[orderEvent]()
+		err := ddd.On(dispatcher, func(context.Context, ddd.Event[any]) error {
+			calls++
+
+			return nil
+		})
+		if diff := cmp.Diff(ddd.ErrForeignEvent, err, cmpopts.EquateErrors()); diff != "" {
+			t.Fatalf("On error differs (-want +got):\n%s", diff)
+		}
+		if diff := cmp.Diff("ddd: event is foreign to the dispatcher", err.Error()); diff != "" {
+			t.Errorf("message differs (-want +got):\n%s", diff)
+		}
+
+		if err := dispatcher.Publish(t.Context(), placedThenCancelled(t)...); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		if diff := cmp.Diff(0, calls); diff != "" {
+			t.Errorf("handler calls differ (-want +got):\n%s", diff)
+		}
+		if err := dispatcher.Publish(cancelledContext(t), placedThenCancelled(t)...); err != nil {
+			t.Errorf("Publish on a cancelled context = %v, want nil: nothing may be subscribed", err)
+		}
+	})
+
+	t.Run("DDD-53 accepts the dispatcher's own event type and gives the handler every published event", func(t *testing.T) {
+		var got []seen
+		dispatcher := ddd.NewEventDispatcher[orderEvent]()
+		err := ddd.On(dispatcher, func(_ context.Context, event ddd.Event[orderEvent]) error {
+			got = append(got, seenOf(event))
+
+			return nil
+		})
+		if diff := cmp.Diff(nil, err, cmpopts.EquateErrors()); diff != "" {
+			t.Fatalf("On error differs (-want +got):\n%s", diff)
+		}
+
+		events := placedThenCancelled(t)
+		if err := dispatcher.Publish(t.Context(), events...); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+
+		want := make([]seen, 0, len(events))
+		for _, event := range events {
+			want = append(want, seenOf(event))
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("events received differ (-want +got):\n%s", diff)
 		}
 	})
 
@@ -318,8 +362,8 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On error = %v, want one matching %v", err, ddd.ErrNilHandler)
 		}
 
-		if err := dispatcher.Publish(cancelledContext(t), placedThenCancelled(t).UncommittedEvents()...); err != nil {
-			t.Errorf("Publish on a cancelled context = %v, want nil: a handler is subscribed", err)
+		if err := dispatcher.Publish(cancelledContext(t), placedThenCancelled(t)...); err != nil {
+			t.Errorf("Publish on a cancelled context = %v, want nil: nothing may be subscribed", err)
 		}
 	})
 
@@ -365,7 +409,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On(fourth): %v", err)
 		}
 
-		if err := dispatcher.Publish(t.Context(), placedThenCancelled(t).UncommittedEvents()...); err != nil {
+		if err := dispatcher.Publish(t.Context(), placedThenCancelled(t)...); err != nil {
 			t.Fatalf("Publish: %v", err)
 		}
 
@@ -411,7 +455,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On(last): %v", err)
 		}
 
-		err = dispatcher.Publish(t.Context(), placedThenCancelled(t).UncommittedEvents()...)
+		err = dispatcher.Publish(t.Context(), placedThenCancelled(t)...)
 		if !errors.Is(err, errHandler) {
 			t.Fatalf("Publish error = %v, want one matching %v", err, errHandler)
 		}
@@ -437,7 +481,7 @@ func TestOn(t *testing.T) {
 			t.Fatalf("On: %v", err)
 		}
 
-		err = dispatcher.Publish(cancelledContext(t), placedThenCancelled(t).UncommittedEvents()...)
+		err = dispatcher.Publish(cancelledContext(t), placedThenCancelled(t)...)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Publish error = %v, want one matching %v", err, context.Canceled)
 		}

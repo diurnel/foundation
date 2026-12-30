@@ -9,26 +9,29 @@ import (
 	"github.com/diurnel/foundation/ddd"
 )
 
-// invoiceEvent is what an invoice records. Every payload of an event of
-// the invoice implements it, and no other type can: the unexported method
-// seals the interface, so the payload of another aggregate does not compile
-// as an argument of Record.
+// The domain of the invoice, from here to invoiceStore, is written as the
+// domain package of a product is: it imports nothing of the foundation.
+
+// invoiceEvent is a fact of an invoice. Every fact of the invoice
+// implements it, and no other type can: the unexported evolve seals the
+// interface. Each fact gives itself to the unexported method of the
+// invoice that applies it, so the invoice owns every assignment, and a
+// fact with no such method does not compile as an invoiceEvent.
 type invoiceEvent interface {
-	ddd.EventNamer
-	// invoiceEvent marks a payload as an event of the invoice.
-	invoiceEvent()
+	EventName() string
+	evolve(i *invoice)
 }
 
 // invoiceIssued is the fact that an invoice was issued for an amount. Like
-// every payload, it carries data only: the identity of the invoice is a
-// field of the event, not of the payload.
+// every fact, it carries data only: the identity of the invoice belongs to
+// the event that wraps it, not to the fact.
 type invoiceIssued struct {
 	Amount int
 }
 
 func (invoiceIssued) EventName() string { return "billing.InvoiceIssued" }
 
-func (invoiceIssued) invoiceEvent() {}
+func (f invoiceIssued) evolve(i *invoice) { i.issued(f) }
 
 // invoicePaid is the fact that an invoice was paid.
 type invoicePaid struct {
@@ -37,7 +40,7 @@ type invoicePaid struct {
 
 func (invoicePaid) EventName() string { return "billing.InvoicePaid" }
 
-func (invoicePaid) invoiceEvent() {}
+func (f invoicePaid) evolve(i *invoice) { i.paidWith(f) }
 
 // invoicePaymentDeclined is the fact that a payment of an invoice was
 // declined: a negative outcome the business cares about.
@@ -47,7 +50,7 @@ type invoicePaymentDeclined struct {
 
 func (invoicePaymentDeclined) EventName() string { return "billing.InvoicePaymentDeclined" }
 
-func (invoicePaymentDeclined) invoiceEvent() {}
+func (f invoicePaymentDeclined) evolve(i *invoice) { i.paymentDeclined(f) }
 
 // invoiceRefunded is the fact that part of an invoice was refunded.
 type invoiceRefunded struct {
@@ -56,17 +59,10 @@ type invoiceRefunded struct {
 
 func (invoiceRefunded) EventName() string { return "billing.InvoiceRefunded" }
 
-func (invoiceRefunded) invoiceEvent() {}
-
-// invoiceVoided is an event of the invoice that the table of state changes
-// has no entry for, as a payload is when its state change was forgotten.
-type invoiceVoided struct{}
-
-func (invoiceVoided) EventName() string { return "billing.InvoiceVoided" }
-
-func (invoiceVoided) invoiceEvent() {}
+func (f invoiceRefunded) evolve(i *invoice) { i.refundedWith(f) }
 
 var (
+	errAlreadyIssued  = errors.New("invoice already issued")
 	errAlreadyPaid    = errors.New("invoice already paid")
 	errRefundTooLarge = errors.New("refund exceeds the amount of the invoice")
 	errUnknownInvoice = errors.New("invoice not found")
@@ -78,81 +74,83 @@ type paymentAttempt struct {
 	Reason   string
 }
 
-// invoice is an aggregate: it embeds [ddd.Aggregate] by value, is used
-// through a pointer and changes its state only through its table of state
-// changes.
+// invoice is an aggregate. It has no field of a type of ddd: a domain
+// method validates, applies its fact through record and returns the fact,
+// so the invoice holds its new state when the method returns.
 type invoice struct {
-	ddd.Aggregate[invoiceEvent]
-
+	id       string
 	amount   int
 	paid     int
 	declines int
 	refunded int
 }
 
-// invoiceStateChanges is the table through which an invoice changes its
-// state: one unexported method of the invoice for each payload type.
-var invoiceStateChanges = ddd.NewStateChanges[invoiceEvent](
-	ddd.Apply((*invoice).issued),
-	ddd.Apply((*invoice).paidWith),
-	ddd.Apply((*invoice).paymentDeclined),
-	ddd.Apply((*invoice).refundedWith),
-)
+// newInvoice returns an invoice with the given ID and no fact applied, as
+// a repository creates one before its first domain method is called.
+func newInvoice(id string) *invoice {
+	return &invoice{id: id}
+}
 
-// issueInvoice is a factory: it returns a new invoice and the event of its
-// issue, for the command handler that called it to publish.
-func issueInvoice(id string, amount int) (*invoice, ddd.Event[invoiceEvent], error) {
-	created := &invoice{Aggregate: ddd.NewAggregate[invoiceEvent](id, "billing.Invoice")}
-
-	event, err := created.Record(created, invoiceIssued{Amount: amount})
-	if err != nil {
-		return nil, nil, err
+// issue is a domain method: it validates, applies the fact that the
+// invoice was issued and returns it.
+func (i *invoice) issue(amount int) (invoiceEvent, error) {
+	if i.amount != 0 {
+		return nil, errAlreadyIssued
 	}
 
-	return created, event, nil
+	return i.record(invoiceIssued{Amount: amount}), nil
 }
 
-// ApplyEvent changes the state of the invoice from event, through its
-// table of state changes.
-func (i *invoice) ApplyEvent(event ddd.Event[invoiceEvent]) error {
-	return invoiceStateChanges.Apply(i, event)
-}
-
-// pay is a domain method: it validates, records the one event the attempt
-// leads to and returns it. A declined attempt is a fact and is recorded;
-// paying an invoice already paid is refused and records nothing.
-func (i *invoice) pay(attempt paymentAttempt) (ddd.Event[invoiceEvent], error) {
+// pay is a domain method: it applies and returns the one fact the attempt
+// leads to. A declined attempt is a fact; paying an invoice already paid
+// is refused, and nothing is applied.
+func (i *invoice) pay(attempt paymentAttempt) (invoiceEvent, error) {
 	if i.outstanding() == 0 {
 		return nil, errAlreadyPaid
 	}
 
 	if !attempt.Approved {
-		return i.Record(i, invoicePaymentDeclined{Reason: attempt.Reason})
+		return i.record(invoicePaymentDeclined{Reason: attempt.Reason}), nil
 	}
 
-	return i.Record(i, invoicePaid{Amount: i.outstanding()})
+	return i.record(invoicePaid{Amount: i.outstanding()}), nil
 }
 
-// refund is a domain method: it validates and returns the event Record
-// returned, for the command handler that called it to publish.
-func (i *invoice) refund(amount int) (ddd.Event[invoiceEvent], error) {
+// refund is a domain method: it validates, applies the fact of the refund
+// and returns it.
+func (i *invoice) refund(amount int) (invoiceEvent, error) {
 	if i.refunded+amount > i.amount {
 		return nil, errRefundTooLarge
 	}
 
-	return i.Record(i, invoiceRefunded{Amount: amount})
+	return i.record(invoiceRefunded{Amount: amount}), nil
+}
+
+// Evolve applies a fact that was decided before, such as one a repository
+// restored from its store. It validates nothing and decides nothing.
+func (i *invoice) Evolve(fact invoiceEvent) { fact.evolve(i) }
+
+// record applies fact to the invoice and returns it, for the domain
+// method that decided it to return.
+func (i *invoice) record(fact invoiceEvent) invoiceEvent {
+	fact.evolve(i)
+
+	return fact
 }
 
 // outstanding returns what is left to pay.
 func (i *invoice) outstanding() int { return i.amount - i.paid }
 
-func (i *invoice) issued(event invoiceIssued) { i.amount = event.Amount }
+func (i *invoice) issued(fact invoiceIssued) { i.amount = fact.Amount }
 
-func (i *invoice) paidWith(event invoicePaid) { i.paid += event.Amount }
+func (i *invoice) paidWith(fact invoicePaid) { i.paid += fact.Amount }
 
 func (i *invoice) paymentDeclined(invoicePaymentDeclined) { i.declines++ }
 
-func (i *invoice) refundedWith(event invoiceRefunded) { i.refunded += event.Amount }
+func (i *invoice) refundedWith(fact invoiceRefunded) { i.refunded += fact.Amount }
+
+// invoiceName is the name of the aggregate in the events of an invoice.
+const invoiceName = "billing.Invoice"
 
 // invoiceStore keeps invoices in memory, in place of the repository of a
 // product.
@@ -168,8 +166,18 @@ func (s invoiceStore) load(id string) (*invoice, error) {
 	return loaded, nil
 }
 
-// save keeps the invoice.
-func (s invoiceStore) save(saved *invoice) { s[saved.ID()] = saved }
+// save keeps the invoice and returns the event of the fact it saved: the
+// fact wrapped into an event of the invoice, as a repository does.
+func (s invoiceStore) save(_ context.Context, saved *invoice, fact invoiceEvent) (ddd.Event[invoiceEvent], error) {
+	event, err := ddd.NewAggregateEvent(ddd.NewEntity(saved.id, invoiceName), fact)
+	if err != nil {
+		return nil, err
+	}
+
+	s[saved.id] = saved
+
+	return event, nil
+}
 
 // payInvoice is the command to pay an invoice.
 type payInvoice struct {
@@ -184,8 +192,8 @@ type receipt struct {
 }
 
 // payInvoiceHandler returns the handler of payInvoice. It loads the
-// invoice, calls the domain method, saves the invoice and publishes on
-// domainEvents the event the domain method returned.
+// invoice, calls the domain method, saves the fact the method returned and
+// publishes on domainEvents the event the save returned.
 func payInvoiceHandler(invoices invoiceStore, domainEvents ddd.EventPublisher[invoiceEvent]) ddd.HandlerFunc[payInvoice, receipt] {
 	return func(ctx context.Context, command payInvoice) (receipt, error) {
 		loaded, err := invoices.load(command.InvoiceID)
@@ -198,13 +206,16 @@ func payInvoiceHandler(invoices invoiceStore, domainEvents ddd.EventPublisher[in
 			return receipt{}, err
 		}
 
-		invoices.save(loaded)
-
-		if err := domainEvents.Publish(ctx, paid); err != nil {
+		event, err := invoices.save(ctx, loaded, paid)
+		if err != nil {
 			return receipt{}, err
 		}
 
-		return receipt{InvoiceID: loaded.ID(), Outstanding: loaded.outstanding()}, nil
+		if err := domainEvents.Publish(ctx, event); err != nil {
+			return receipt{}, err
+		}
+
+		return receipt{InvoiceID: command.InvoiceID, Outstanding: loaded.outstanding()}, nil
 	}
 }
 
@@ -243,74 +254,56 @@ func hasGuardianConsent(a applicant) error {
 	return nil
 }
 
-// Record applies the event through the table of state changes before it
-// keeps it, so the state the state change set is there when Record
-// returns. A payload the table has no entry for is refused.
-func ExampleStateChanges() {
-	issued, _, err := issueInvoice("INV-1", 250)
+// An accepted command: the domain method applies its fact and returns it,
+// and the repository wraps the fact into an event of the invoice when it
+// saves it. The invoice already holds its new state.
+func ExampleNewAggregateEvent() {
+	billed := newInvoice("INV-1")
+	if _, err := billed.issue(250); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	paid, err := billed.pay(paymentAttempt{Approved: true})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	fmt.Println(issued.amount)
-
-	voided, err := ddd.NewEvent[invoiceEvent](invoiceVoided{})
+	event, err := ddd.NewAggregateEvent(ddd.NewEntity("INV-1", invoiceName), paid)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	err = invoiceStateChanges.Apply(issued, voided)
-	fmt.Println(errors.Is(err, ddd.ErrUnappliedEvent))
+	fmt.Println(event.EventName(), event.AggregateName(), event.AggregateID())
+	fmt.Printf("%+v\n", event.Payload())
+	fmt.Println(billed.paid, billed.outstanding())
 
 	// Output:
-	// 250
-	// true
+	// billing.InvoicePaid billing.Invoice INV-1
+	// {Amount:250}
+	// 250 0
 }
 
-// An accepted command: the domain method records the event and returns
-// it, named by its payload and carrying the ID of the invoice.
-func ExampleAggregate_Record() {
-	issued, _, err := issueInvoice("INV-1", 250)
-	if err != nil {
+// A rejected command: the domain method returns an error and no fact, and
+// applies nothing, so there is nothing to wrap.
+func ExampleNewAggregateEvent_rejected() {
+	billed := newInvoice("INV-1")
+	if _, err := billed.issue(250); err != nil {
+		fmt.Println(err)
+		return
+	}
+	if _, err := billed.pay(paymentAttempt{Approved: true}); err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	paid, err := issued.pay(paymentAttempt{Approved: true})
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	fmt.Println(paid.EventName(), paid.AggregateID())
-	fmt.Printf("%+v %v\n", paid.Payload(), err)
-
-	// Output:
-	// billing.InvoicePaid INV-1
-	// {Amount:250} <nil>
-}
-
-// A rejected command: the domain method returns an error and no event, and
-// never calls Record, so nothing more is recorded or applied.
-func ExampleAggregate_Record_rejected() {
-	issued, _, err := issueInvoice("INV-1", 250)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	if _, err = issued.pay(paymentAttempt{Approved: true}); err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	again, err := issued.pay(paymentAttempt{Approved: true})
+	again, err := billed.pay(paymentAttempt{Approved: true})
 
 	fmt.Println(again == nil)
 	fmt.Println(errors.Is(err, errAlreadyPaid))
-	fmt.Println(issued.paid)
+	fmt.Println(billed.paid)
 
 	// Output:
 	// true
@@ -320,55 +313,34 @@ func ExampleAggregate_Record_rejected() {
 
 // A negative outcome: a rejected command returns an error, while a
 // negative outcome the business cares about, such as a declined payment,
-// is a fact and is recorded as an event like any other.
-func ExampleAggregate_Record_negativeOutcome() {
-	issued, _, err := issueInvoice("INV-1", 250)
+// is a fact, applied, returned and wrapped like any other.
+func ExampleNewAggregateEvent_negativeOutcome() {
+	billed := newInvoice("INV-1")
+	if _, err := billed.issue(250); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	declined, err := billed.pay(paymentAttempt{Approved: false, Reason: "card expired"})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	declined, err := issued.pay(paymentAttempt{Approved: false, Reason: "card expired"})
+	event, err := ddd.NewAggregateEvent(ddd.NewEntity("INV-1", invoiceName), declined)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	fmt.Println(declined.EventName())
-	fmt.Printf("%+v %v\n", declined.Payload(), err)
+	fmt.Println(event.EventName(), event.AggregateID())
+	fmt.Printf("%+v\n", event.Payload())
+	fmt.Println(billed.declines, billed.outstanding())
 
 	// Output:
-	// billing.InvoicePaymentDeclined
-	// {Reason:card expired} <nil>
-}
-
-// This is what the code that saves an aggregate does, outside this
-// package: it reads the uncommitted events, saves them, and commits them
-// once the save succeeded. A command handler never calls these two
-// methods: it publishes the event the domain method returned.
-func ExampleAggregate_CommitEvents() {
-	issued, _, err := issueInvoice("INV-1", 250)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	if _, err = issued.pay(paymentAttempt{Approved: true}); err != nil {
-		fmt.Println(err)
-		return
-	}
-
-	for _, event := range issued.UncommittedEvents() {
-		fmt.Printf("%s of %s %s: %+v\n", event.EventName(), event.AggregateName(), event.AggregateID(), event.Payload())
-	}
-
-	issued.CommitEvents()
-	fmt.Println(len(issued.UncommittedEvents()))
-
-	// Output:
-	// billing.InvoiceIssued of billing.Invoice INV-1: {Amount:250}
-	// billing.InvoicePaid of billing.Invoice INV-1: {Amount:250}
-	// 0
+	// billing.InvoicePaymentDeclined INV-1
+	// {Reason:card expired}
+	// 1 250
 }
 
 // invoiceRow is what a store kept of an event of an invoice.
@@ -379,8 +351,8 @@ type invoiceRow struct {
 }
 
 // A repository loads an invoice: it restores each stored event of the
-// invoice and gives it to ApplyEvent, which changes the state and records
-// nothing, so the loaded invoice has no uncommitted event.
+// invoice and gives its payload to Evolve, which applies the fact and
+// decides nothing, so no domain method runs again.
 func ExampleRestoreEvent() {
 	issuedAt := time.Date(2026, time.March, 4, 10, 0, 0, 0, time.UTC)
 	paidAt := issuedAt.Add(24 * time.Hour)
@@ -390,12 +362,12 @@ func ExampleRestoreEvent() {
 		{ID: "evt-2", Payload: invoicePaid{Amount: 250}, OccurredAt: paidAt},
 	}
 
-	loaded := &invoice{Aggregate: ddd.NewAggregate[invoiceEvent]("INV-1", "billing.Invoice")}
+	loaded := newInvoice("INV-1")
 
 	for _, row := range rows {
 		event, err := ddd.RestoreEvent(row.Payload, ddd.EventRecord{
 			ID:         row.ID,
-			Aggregate:  ddd.NewEntity(loaded.ID(), loaded.Name()),
+			Aggregate:  ddd.NewEntity(loaded.id, invoiceName),
 			OccurredAt: row.OccurredAt,
 		})
 		if err != nil {
@@ -403,18 +375,13 @@ func ExampleRestoreEvent() {
 			return
 		}
 
-		if err := loaded.ApplyEvent(event); err != nil {
-			fmt.Println(err)
-			return
-		}
+		loaded.Evolve(event.Payload())
 	}
 
 	fmt.Println(loaded.amount, loaded.paid, loaded.outstanding())
-	fmt.Println(len(loaded.UncommittedEvents()))
 
 	// Output:
 	// 250 250 0
-	// 0
 }
 
 // An event takes its name from its payload. The payload is typed and read
@@ -439,10 +406,9 @@ func ExampleNewEvent() {
 	// request-7
 }
 
-// A domain method returns the event it recorded, the caller publishes that
-// event, and a handler subscribed with On receives it with its payload
-// already typed. Nothing here reads or commits the uncommitted events of
-// the aggregate: that belongs to the code that saves it.
+// A domain method returns its fact, the fact is wrapped into an event of
+// the invoice and published, and a handler subscribed with On receives it
+// with its payload already typed.
 func ExampleOn() {
 	domainEvents := ddd.NewEventDispatcher[invoiceEvent]()
 
@@ -455,19 +421,25 @@ func ExampleOn() {
 		return
 	}
 
-	issued, _, err := issueInvoice("INV-1", 250)
+	billed := newInvoice("INV-1")
+	if _, err = billed.issue(250); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	refunded, err := billed.refund(100)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	refunded, err := issued.refund(100)
+	event, err := ddd.NewAggregateEvent(ddd.NewEntity("INV-1", invoiceName), refunded)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	err = domainEvents.Publish(context.Background(), refunded)
+	err = domainEvents.Publish(context.Background(), event)
 	fmt.Println(err)
 
 	// Output:
@@ -477,8 +449,8 @@ func ExampleOn() {
 
 // A dispatcher delivers each event to the handlers subscribed to it, in the
 // order of subscription. A handler subscribed with names receives only the
-// events with those names. The events the factory and the domain method
-// returned are published with one call.
+// events with those names. The events of two facts are published with one
+// call.
 func ExampleEventDispatcher() {
 	domainEvents := ddd.NewEventDispatcher[invoiceEvent]()
 
@@ -500,18 +472,31 @@ func ExampleEventDispatcher() {
 		return
 	}
 
-	issued, created, err := issueInvoice("INV-1", 250)
+	billed := newInvoice("INV-1")
+	issued, err := billed.issue(250)
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	paid, err := issued.pay(paymentAttempt{Approved: true})
+	paid, err := billed.pay(paymentAttempt{Approved: true})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	err = domainEvents.Publish(context.Background(), created, paid)
+	entity := ddd.NewEntity("INV-1", invoiceName)
+	issuedEvent, err := ddd.NewAggregateEvent(entity, issued)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	paidEvent, err := ddd.NewAggregateEvent(entity, paid)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	err = domainEvents.Publish(context.Background(), issuedEvent, paidEvent)
 	fmt.Println(err)
 
 	// Output:
@@ -523,21 +508,20 @@ func ExampleEventDispatcher() {
 
 // A command handler has the one shape of every slice and view handler: it
 // takes a command and returns a result. This one loads the invoice, calls
-// the domain method, saves the invoice and publishes the event the domain
-// method returned.
+// the domain method, saves the fact the method returned and publishes the
+// event the save returned.
 func ExampleHandlerFunc() {
-	issued, _, err := issueInvoice("INV-7", 400)
-	if err != nil {
+	billed := newInvoice("INV-7")
+	if _, err := billed.issue(400); err != nil {
 		fmt.Println(err)
 		return
 	}
 
-	invoices := invoiceStore{}
-	invoices.save(issued)
+	invoices := invoiceStore{billed.id: billed}
 
 	domainEvents := ddd.NewEventDispatcher[invoiceEvent]()
 
-	err = ddd.On(domainEvents, func(_ context.Context, event ddd.Event[invoicePaid]) error {
+	err := ddd.On(domainEvents, func(_ context.Context, event ddd.Event[invoicePaid]) error {
 		fmt.Printf("send a receipt of %d for %s\n", event.Payload().Amount, event.AggregateID())
 		return nil
 	})

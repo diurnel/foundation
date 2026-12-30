@@ -8,20 +8,29 @@ import (
 
 // On subscribes handle to the events published on d whose payload has
 // type P, and gives it each of them as an Event[P], so that the handler of
-// an aggregate that records several payload types needs no type switch.
-// Both type arguments are inferred from d and from handle.
+// an aggregate with several payload types needs no type switch. Both type
+// arguments are inferred from d and from handle.
 //
-// An event is chosen by the type of its payload, never by its name. When P
-// is an interface, the handler receives every event whose payload
-// implements it. An event with another payload is not given to the handler
-// and is no error.
+// An event is chosen by the type of its payload, never by its name. On
+// accepts a P that can be assigned to E: a type of payload of E, or an
+// interface whose every value is an E, which is E itself or an interface
+// that embeds E and adds methods. The handler receives every event whose
+// payload has type P or implements P; an event with another payload is
+// not given to it and is no error. Every other P is refused with
+// [ErrForeignEvent]: a type that is not a payload of E, and an interface
+// not every value of which is an E, such as any, an interface with fewer
+// methods than E or one E does not implement. A handler of every event of
+// d takes E as P, or is given to [EventDispatcher.Subscribe].
+//
+// The check runs when On is called, not at compile time, because Go has
+// no constraint that says a type parameter P can be assigned to E.
 //
 // The event the handler receives carries the payload as a P and has the
 // ID, the name, the metadata, the instant and the aggregate of the
 // published event.
 //
 // On subscribes through [EventDispatcher.Subscribe] with no event names,
-// so the order of delivery, the wrapping of the error handle returns and
+// so the order of delivery, the wrapping of the errors that handle returns and
 // the check of the context are those of Subscribe and of
 // [EventDispatcher.Publish]. The subscription counts as a handler of every
 // event: Publish checks the context before it for each event, so a
@@ -29,9 +38,9 @@ import (
 // event is not a P and handle would not have been called. The subscription
 // lasts as long as the dispatcher.
 //
-// On returns [ErrNilHandler] when handle is nil, and [ErrForeignEvent]
-// when a P cannot be assigned to E, so that no event published on d could
-// carry one. In both cases nothing is subscribed.
+// On returns [ErrNilHandler] when handle is nil, and otherwise
+// [ErrForeignEvent] when a P cannot be assigned to E, so a nil handle of a
+// refused P reports ErrNilHandler. In both cases nothing is subscribed.
 //
 // A nil d panics in Subscribe, as a method called on a nil
 // *EventDispatcher does. The two errors above are returned before d is
@@ -87,10 +96,10 @@ func (e payloadEvent[E, P]) Metadata() Metadata { return e.published.Metadata() 
 // OccurredAt returns the instant the published event was created.
 func (e payloadEvent[E, P]) OccurredAt() time.Time { return e.published.OccurredAt() }
 
-// AggregateName returns the name of the aggregate that recorded the
-// published event.
+// AggregateName returns the name of the aggregate the published event
+// belongs to.
 func (e payloadEvent[E, P]) AggregateName() string { return e.published.AggregateName() }
 
-// AggregateID returns the ID of the aggregate that recorded the published
-// event.
+// AggregateID returns the ID of the aggregate the published event belongs
+// to.
 func (e payloadEvent[E, P]) AggregateID() string { return e.published.AggregateID() }

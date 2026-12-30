@@ -468,52 +468,6 @@ func TestEventDispatcher(t *testing.T) {
 		}
 	})
 
-	t.Run("DDD-26 delivers the uncommitted events of an aggregate, spread into one publish on a dispatcher of its event type", func(t *testing.T) {
-		placed := newOrder(orderID)
-		if _, err := placed.place(10); err != nil {
-			t.Fatalf("place: %v", err)
-		}
-		if _, err := placed.cancel("out of stock"); err != nil {
-			t.Fatalf("cancel: %v", err)
-		}
-
-		var delivered []ddd.Event[orderEvent]
-		dispatcher := ddd.NewEventDispatcher[orderEvent]()
-		err := dispatcher.Subscribe(ddd.EventHandlerFunc[orderEvent](func(_ context.Context, event ddd.Event[orderEvent]) error {
-			delivered = append(delivered, event)
-			return nil
-		}))
-		if err != nil {
-			t.Fatalf("Subscribe: %v", err)
-		}
-
-		uncommitted := placed.UncommittedEvents()
-		if err := dispatcher.Publish(context.Background(), placed.UncommittedEvents()...); err != nil {
-			t.Fatalf("Publish: %v", err)
-		}
-
-		got := namesAndPayloads(delivered)
-		for _, event := range delivered {
-			if event.AggregateID() != orderID {
-				t.Errorf("AggregateID() of %s = %q, want %q", event.EventName(), event.AggregateID(), orderID)
-			}
-			if event.AggregateName() != orderName {
-				t.Errorf("AggregateName() of %s = %q, want %q", event.EventName(), event.AggregateName(), orderName)
-			}
-		}
-
-		want := []recorded{
-			{Name: orderPlacedName, Payload: orderPlaced{Total: 10}},
-			{Name: orderCancelledName, Payload: orderCancelled{Reason: "out of stock"}},
-		}
-		if diff := cmp.Diff(want, got); diff != "" {
-			t.Errorf("delivered events differ (-want +got):\n%s", diff)
-		}
-		if diff := cmp.Diff(eventIDs(uncommitted), eventIDs(delivered)); diff != "" {
-			t.Errorf("IDs of the delivered events (-want +got):\n%s", diff)
-		}
-	})
-
 	t.Run("DDD-45 refuses a nil event and calls no handler", func(t *testing.T) {
 		var (
 			nilInterface ddd.Event[notice]

@@ -261,18 +261,6 @@ func hasOutput(file *ast.File, name string) bool {
 	return false
 }
 
-// exampleOutput returns the output comment of the example of the given name
-// in file, without the "Example" prefix, or "" when it has none.
-func exampleOutput(file *ast.File, name string) string {
-	for _, example := range doc.Examples(file) {
-		if example.Name == name {
-			return example.Output
-		}
-	}
-
-	return ""
-}
-
 // runnableExamples returns, sorted, the functions of file named in wanted
 // that go test runs as examples: they take no parameters, return no results
 // and carry an output comment. It reports each named function that falls
@@ -303,7 +291,7 @@ func runnableExamples(t *testing.T, file *ast.File, wanted []string) []string {
 
 // calledName returns the name a call is made by: "ddd.On" for a function of
 // the package ddd, and the bare name for any other function or method, such
-// as "Record" for aggregate.Record. Explicit type arguments are kept as
+// as "record" for aggregate.record. Explicit type arguments are kept as
 // "[...]", so that ddd.On[E, P] is not taken for ddd.On.
 func calledName(fun ast.Expr) string {
 	switch called := fun.(type) {
@@ -334,14 +322,9 @@ func dddQualifier(x ast.Expr) string {
 // and methods of its file that it calls, directly or not.
 type exampleUse struct {
 	funcs      map[string][]*ast.FuncDecl
-	types      map[string]ast.Expr
 	visited    map[*ast.FuncDecl]bool
 	calls      map[string]int
 	assertions int
-	// typedRecorders counts the methods called that return the result of
-	// Record as a ddd.Event[E], on a struct that embeds ddd.Aggregate[E],
-	// where E is a sealed interface of event payloads.
-	typedRecorders int
 }
 
 // useOf returns what the function named name does in file. It visits
@@ -349,29 +332,18 @@ type exampleUse struct {
 func useOf(file *ast.File, name string) *exampleUse {
 	use := &exampleUse{
 		funcs:   map[string][]*ast.FuncDecl{},
-		types:   map[string]ast.Expr{},
 		visited: map[*ast.FuncDecl]bool{},
 		calls:   map[string]int{},
 	}
 
-	ast.Inspect(file, use.declare)
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok {
+			use.funcs[function.Name.Name] = append(use.funcs[function.Name.Name], function)
+		}
+	}
 	use.follow(name)
 
 	return use
-}
-
-// declare indexes the functions, the methods and the types of the file by
-// name.
-func (u *exampleUse) declare(node ast.Node) bool {
-	switch declared := node.(type) {
-	case *ast.FuncDecl:
-		u.funcs[declared.Name.Name] = append(u.funcs[declared.Name.Name], declared)
-		return false
-	case *ast.TypeSpec:
-		u.types[declared.Name.Name] = declared.Type
-	}
-
-	return true
 }
 
 // follow visits the body of every function and method of the file with the
@@ -388,10 +360,6 @@ func (u *exampleUse) enter(decl *ast.FuncDecl) {
 		return
 	}
 	u.visited[decl] = true
-
-	if u.isTypedRecorder(decl) {
-		u.typedRecorders++
-	}
 
 	ast.Inspect(decl.Body, u.visit)
 }
@@ -411,55 +379,235 @@ func (u *exampleUse) visit(node ast.Node) bool {
 	return true
 }
 
-// isTypedRecorder reports whether decl is a method that returns
-// (ddd.Event[E], error) with a return of the result of Record, on a struct
-// that embeds ddd.Aggregate[E], E being a sealed interface of payloads.
-func (u *exampleUse) isTypedRecorder(decl *ast.FuncDecl) bool {
-	events, ok := eventTypeReturned(decl)
-
-	return ok &&
-		returnsRecord(decl.Body) &&
-		embeds(u.types[receiverName(decl)], "ddd.Aggregate["+events+"]") &&
-		isSealedEventInterface(u.types[events])
+// callsAny reports whether the example called one of names.
+func (u *exampleUse) callsAny(names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return u.calls[name] > 0 })
 }
 
-// eventTypeReturned returns E when the results of decl are
-// (ddd.Event[E], error).
-func eventTypeReturned(decl *ast.FuncDecl) (string, bool) {
-	results := decl.Type.Results
-	if results == nil || len(results.List) != 2 || types.ExprString(results.List[1].Type) != "error" {
-		return "", false
-	}
-
-	inner, ok := strings.CutPrefix(types.ExprString(results.List[0].Type), "ddd.Event[")
-	if !ok {
-		return "", false
-	}
-
-	return strings.CutSuffix(inner, "]")
+// exampleAggregate is the aggregate the examples of a file use, found by
+// its sealed event interface: an interface of the file with an unexported
+// method whose one parameter is a pointer to a struct of the file.
+type exampleAggregate struct {
+	file *ast.File
+	// name is the name of the struct of the aggregate.
+	name string
+	// fields is the struct of the aggregate.
+	fields *ast.StructType
+	// events is the name of the sealed event interface.
+	events string
+	// seal is the name of the unexported method of events.
+	seal string
 }
 
-// returnsRecord reports whether body holds a return statement whose only
-// result is a call to Record.
-func returnsRecord(body *ast.BlockStmt) bool {
-	found := false
-
-	ast.Inspect(body, func(node ast.Node) bool {
-		if statement, ok := node.(*ast.ReturnStmt); ok && len(statement.Results) == 1 {
-			found = found || isCallTo(statement.Results[0], "Record")
+// aggregatesOf returns, sorted by name, every aggregate the file declares:
+// one for each sealed event interface of a struct of its own.
+func aggregatesOf(file *ast.File) []exampleAggregate {
+	structs := map[string]*ast.StructType{}
+	interfaces := map[string]*ast.InterfaceType{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.TypeSpec); ok {
+			switch declared := spec.Type.(type) {
+			case *ast.StructType:
+				structs[spec.Name.Name] = declared
+			case *ast.InterfaceType:
+				interfaces[spec.Name.Name] = declared
+			}
 		}
 
 		return true
 	})
 
+	var found []exampleAggregate
+	for events, declared := range interfaces {
+		for _, method := range declared.Methods.List {
+			name, param, ok := unexportedMethodOfOnePointer(method)
+			if fields, isStruct := structs[param]; ok && isStruct {
+				found = append(found, exampleAggregate{file: file, name: param, fields: fields, events: events, seal: name})
+			}
+		}
+	}
+	slices.SortFunc(found, func(a, b exampleAggregate) int { return strings.Compare(a.events+"."+a.name, b.events+"."+b.name) })
+
 	return found
 }
 
-// isCallTo reports whether expr is a call made by the given name.
-func isCallTo(expr ast.Expr, name string) bool {
-	call, ok := expr.(*ast.CallExpr)
+// unexportedMethodOfOnePointer returns the name of the interface method
+// and the name of the type its one parameter points to, when the method is
+// unexported and takes a pointer to a named type.
+func unexportedMethodOfOnePointer(method *ast.Field) (name, pointed string, ok bool) {
+	signature, isFunc := method.Type.(*ast.FuncType)
+	if !isFunc || len(method.Names) != 1 || method.Names[0].IsExported() || len(signature.Params.List) != 1 {
+		return "", "", false
+	}
 
-	return ok && calledName(call.Fun) == name
+	star, isStar := signature.Params.List[0].Type.(*ast.StarExpr)
+	if !isStar {
+		return "", "", false
+	}
+	ident, isIdent := star.X.(*ast.Ident)
+	if !isIdent {
+		return "", "", false
+	}
+
+	return method.Names[0].Name, ident.Name, true
+}
+
+// usesDDD reports whether node names an identifier of the package ddd.
+func usesDDD(node ast.Node) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if selector, ok := n.(*ast.SelectorExpr); ok && dddQualifier(selector.X) != "" {
+			found = true
+		}
+
+		return !found
+	})
+
+	return found
+}
+
+// methods returns the methods of the file declared on the type name,
+// through a pointer or not.
+func (a exampleAggregate) methods(name string) []*ast.FuncDecl {
+	var found []*ast.FuncDecl
+	for _, decl := range a.file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok && receiverName(function) == name {
+			found = append(found, function)
+		}
+	}
+
+	return found
+}
+
+// domainMethods returns the names of the methods of the aggregate that
+// return (events, error).
+func (a exampleAggregate) domainMethods() []string {
+	var names []string
+	for _, method := range a.methods(a.name) {
+		results := method.Type.Results
+		if results != nil && len(results.List) == 2 &&
+			types.ExprString(results.List[0].Type) == a.events &&
+			types.ExprString(results.List[1].Type) == "error" {
+			names = append(names, method.Name.Name)
+		}
+	}
+
+	return names
+}
+
+// recorders returns the names of the methods of the aggregate that call
+// the seal method of a fact.
+func (a exampleAggregate) recorders() []string {
+	var names []string
+	for _, method := range a.methods(a.name) {
+		if method.Name.Name != a.seal && callsMethod(method.Body, a.seal) {
+			names = append(names, method.Name.Name)
+		}
+	}
+
+	return names
+}
+
+// callsMethod reports whether body calls a method of the given name.
+func callsMethod(body *ast.BlockStmt, name string) bool {
+	found := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if selector, isSelector := call.Fun.(*ast.SelectorExpr); isSelector && selector.Sel.Name == name {
+				found = true
+			}
+		}
+
+		return !found
+	})
+
+	return found
+}
+
+// appliesBeforeReturning reports the domain methods of the aggregate that
+// return a fact other than through a method that applies it first.
+func (a exampleAggregate) appliesBeforeReturning() []string {
+	recorders := a.recorders()
+
+	var offenders []string
+	for _, name := range a.domainMethods() {
+		for _, method := range a.methods(a.name) {
+			if method.Name.Name == name && !returnsOnlyThrough(method.Body, recorders) {
+				offenders = append(offenders, name)
+			}
+		}
+	}
+
+	return offenders
+}
+
+// returnsOnlyThrough reports whether every return statement of body whose
+// fact is not nil returns a call to one of recorders.
+func returnsOnlyThrough(body *ast.BlockStmt, recorders []string) bool {
+	through := true
+	ast.Inspect(body, func(node ast.Node) bool {
+		statement, ok := node.(*ast.ReturnStmt)
+		if !ok || len(statement.Results) != 2 {
+			return true
+		}
+		if ident, isIdent := statement.Results[0].(*ast.Ident); isIdent && ident.Name == "nil" {
+			return true
+		}
+
+		call, isCall := statement.Results[0].(*ast.CallExpr)
+		through = through && isCall && slices.Contains(recorders, calledName(call.Fun))
+
+		return true
+	})
+
+	return through
+}
+
+// sealsOnlyDelegate returns the number of implementations of the seal
+// method in the file, and the receivers of those whose body does anything
+// but call one unexported method of the aggregate given as parameter.
+func (a exampleAggregate) sealsOnlyDelegate() (int, []string) {
+	implementations := 0
+	var offenders []string
+
+	for _, decl := range a.file.Decls {
+		method, ok := decl.(*ast.FuncDecl)
+		if !ok || method.Recv == nil || method.Name.Name != a.seal || receiverName(method) == a.name {
+			continue
+		}
+		implementations++
+
+		if !delegatesToUnexportedMethod(method) {
+			offenders = append(offenders, receiverName(method))
+		}
+	}
+
+	return implementations, offenders
+}
+
+// delegatesToUnexportedMethod reports whether the body of method is one
+// call of an unexported method on its one parameter.
+func delegatesToUnexportedMethod(method *ast.FuncDecl) bool {
+	params := method.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 || len(method.Body.List) != 1 {
+		return false
+	}
+
+	statement, ok := method.Body.List[0].(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := statement.X.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	receiver, ok := selector.X.(*ast.Ident)
+
+	return ok && receiver.Name == params[0].Names[0].Name && !selector.Sel.IsExported()
 }
 
 // receiverName returns the name of the type decl is a method of, without
@@ -472,83 +620,44 @@ func receiverName(decl *ast.FuncDecl) string {
 	return strings.TrimPrefix(types.ExprString(decl.Recv.List[0].Type), "*")
 }
 
-// embeds reports whether declared is a struct or an interface that embeds
-// the type written as embedded.
-func embeds(declared ast.Expr, embedded string) bool {
-	return slices.ContainsFunc(fieldsOf(declared), func(field *ast.Field) bool {
-		return len(field.Names) == 0 && types.ExprString(field.Type) == embedded
-	})
-}
-
-// isSealedEventInterface reports whether declared is an interface that
-// embeds ddd.EventNamer and has an unexported method, which no type of
-// another package can implement.
-func isSealedEventInterface(declared ast.Expr) bool {
-	if _, ok := declared.(*ast.InterfaceType); !ok {
-		return false
-	}
-
-	return embeds(declared, "ddd.EventNamer") && slices.ContainsFunc(fieldsOf(declared), isUnexportedMethod)
-}
-
-// isUnexportedMethod reports whether field is a method of an interface
-// with an unexported name.
-func isUnexportedMethod(field *ast.Field) bool {
-	return len(field.Names) == 1 && !field.Names[0].IsExported()
-}
-
-// fieldsOf returns the fields of a struct or the methods and embedded types
-// of an interface, and nothing for anything else.
-func fieldsOf(declared ast.Expr) []*ast.Field {
-	switch declared := declared.(type) {
-	case *ast.StructType:
-		return declared.Fields.List
-	case *ast.InterfaceType:
-		return declared.Methods.List
-	default:
-		return nil
-	}
-}
-
-// oneEventOneFact is the phrase the documentation of ddd uses for the rule
-// that one event never represents two facts relevant to the business.
-const oneEventOneFact = "one event never represents two facts relevant to the business"
-
-// declarationDocs returns the doc comment of every function and of every
-// variable declared at the top level of the non-test Go files of dir, by
-// name, with its words separated by single spaces.
-func declarationDocs(t *testing.T, dir string) map[string]string {
+// checkExampleAggregate reports every way in which the aggregate of the
+// examples of file falls short of an aggregate that imports nothing of
+// the foundation, and returns it.
+func checkExampleAggregate(t *testing.T, file *ast.File) exampleAggregate {
 	t.Helper()
 
-	docs := map[string]string{}
-	for _, file := range goFilesIn(t, dir, false) {
-		ast.Inspect(parseGoFile(t, file), func(node ast.Node) bool {
-			recordDoc(docs, node)
-
-			return true
-		})
+	found := aggregatesOf(file)
+	if len(found) == 0 {
+		t.Fatalf("%s declares no sealed event interface: an interface with an unexported method whose one parameter is a pointer to a struct of the file", dddExamples)
 	}
-
-	return docs
-}
-
-// recordDoc adds to docs the doc comment of node when node declares a
-// function or a variable.
-func recordDoc(docs map[string]string, node ast.Node) {
-	switch declared := node.(type) {
-	case *ast.FuncDecl:
-		docs[declared.Name.Name] = flatDoc(declared.Doc)
-	case *ast.ValueSpec:
-		for _, name := range declared.Names {
-			docs[name.Name] = flatDoc(declared.Doc)
+	if len(found) > 1 {
+		names := make([]string, 0, len(found))
+		for _, candidate := range found {
+			names = append(names, candidate.events+" of "+candidate.name)
 		}
+		t.Fatalf("%s declares %d sealed event interfaces (%s), want one: the examples share one aggregate", dddExamples, len(found), strings.Join(names, ", "))
 	}
-}
+	aggregate := found[0]
 
-// flatDoc returns the text of comment with its words separated by single
-// spaces, so that a phrase wrapped across lines is still found.
-func flatDoc(comment *ast.CommentGroup) string {
-	return strings.Join(strings.Fields(comment.Text()), " ")
+	if usesDDD(aggregate.fields) {
+		t.Errorf("the aggregate %s of %s has a field of a type of ddd", aggregate.name, dddExamples)
+	}
+	if len(aggregate.domainMethods()) == 0 {
+		t.Errorf("the aggregate %s of %s has no domain method returning (%s, error)", aggregate.name, dddExamples, aggregate.events)
+	}
+	if offenders := aggregate.appliesBeforeReturning(); len(offenders) != 0 {
+		t.Errorf("the domain methods %v of %s return a fact without applying it through a method that calls %s", offenders, aggregate.name, aggregate.seal)
+	}
+
+	implementations, offenders := aggregate.sealsOnlyDelegate()
+	if implementations == 0 {
+		t.Errorf("no fact of %s implements %s", aggregate.events, aggregate.seal)
+	}
+	if len(offenders) != 0 {
+		t.Errorf("the %s of %v does more than call one unexported method of %s", aggregate.seal, offenders, aggregate.name)
+	}
+
+	return aggregate
 }
 
 func TestRepositoryRules(t *testing.T) {
@@ -708,47 +817,62 @@ func TestRepositoryRules(t *testing.T) {
 		}
 	})
 
-	t.Run("DDD-57 ddd carries the example ExampleOn, in which a domain method returns the event Record returned, the event is published and a handler subscribed with On receives it typed", func(t *testing.T) {
+	t.Run("DDD-57 ddd carries the example ExampleOn, in which a domain method of an aggregate with no field of ddd returns its fact, the fact is wrapped by NewAggregateEvent and published, and a handler subscribed with On receives it typed", func(t *testing.T) {
 		file := parseGoFile(t, dddExamples)
 
-		if len(useOf(file, "ExampleOn").visited) == 0 {
-			t.Fatalf("%s declares no function ExampleOn", dddExamples)
-		}
-		if !hasOutput(file, "On") {
-			t.Errorf("ExampleOn has no output comment, so go test does not run it")
+		wanted := []string{"ExampleOn"}
+		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
+			t.Fatalf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
 		}
 
+		aggregate := checkExampleAggregate(t, file)
 		use := useOf(file, "ExampleOn")
 
-		for _, wanted := range []string{"ddd.On", "Record", "Publish"} {
-			if use.calls[wanted] == 0 {
-				t.Errorf("ExampleOn and the declarations of %s it calls never call %s", dddExamples, wanted)
+		for _, called := range []string{"ddd.NewAggregateEvent", "ddd.On", "Publish"} {
+			if use.calls[called] == 0 {
+				t.Errorf("ExampleOn and the declarations of %s it calls never call %s", dddExamples, called)
 			}
 		}
-		for _, refused := range []string{"UncommittedEvents", "CommitEvents"} {
-			if use.calls[refused] != 0 {
-				t.Errorf("ExampleOn and the declarations of %s it calls call %s %d times, want none", dddExamples, refused, use.calls[refused])
-			}
+		if !use.callsAny(aggregate.domainMethods()) {
+			t.Errorf("ExampleOn calls none of the domain methods %v of %s", aggregate.domainMethods(), aggregate.name)
 		}
 		if use.assertions != 0 {
 			t.Errorf("ExampleOn and the declarations of %s it calls hold %d type assertions or type switches, want none", dddExamples, use.assertions)
 		}
-		if use.typedRecorders == 0 {
-			t.Errorf("ExampleOn calls no method that returns the result of Record as a ddd.Event[E] on a struct embedding ddd.Aggregate[E], E being an interface that embeds ddd.EventNamer and has an unexported method")
-		}
 	})
 
-	t.Run("DDD-71 ddd carries the runnable examples of the state changes, an accepted command, a rejected one, a negative outcome, the saving side and the two specifications", func(t *testing.T) {
+	t.Run("DDD-88 ddd carries the runnable examples of an accepted command, a rejected one and a negative outcome, on an aggregate with no field of ddd whose sealed facts only call an unexported method of it", func(t *testing.T) {
 		file := parseGoFile(t, dddExamples)
 
 		wanted := []string{
-			"ExampleAggregate_CommitEvents",
-			"ExampleAggregate_Record",
-			"ExampleAggregate_Record_negativeOutcome",
-			"ExampleAggregate_Record_rejected",
+			"ExampleNewAggregateEvent",
+			"ExampleNewAggregateEvent_negativeOutcome",
+			"ExampleNewAggregateEvent_rejected",
+		}
+		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
+			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
+		}
+
+		aggregate := checkExampleAggregate(t, file)
+
+		for _, example := range wanted {
+			if !useOf(file, example).callsAny(aggregate.domainMethods()) {
+				t.Errorf("%s calls none of the domain methods %v of %s", example, aggregate.domainMethods(), aggregate.name)
+			}
+		}
+		for _, example := range []string{"ExampleNewAggregateEvent", "ExampleNewAggregateEvent_negativeOutcome"} {
+			if useOf(file, example).calls["ddd.NewAggregateEvent"] == 0 {
+				t.Errorf("%s does not wrap the fact with ddd.NewAggregateEvent", example)
+			}
+		}
+	})
+
+	t.Run("DDD-71 ddd carries the runnable examples of the two specifications", func(t *testing.T) {
+		file := parseGoFile(t, dddExamples)
+
+		wanted := []string{
 			"ExampleNewFirstFailureSpecification",
 			"ExampleSpecification_Unless",
-			"ExampleStateChanges",
 		}
 
 		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
@@ -756,7 +880,7 @@ func TestRepositoryRules(t *testing.T) {
 		}
 	})
 
-	t.Run("DDD-81 ddd carries a runnable example that restores stored events and applies them", func(t *testing.T) {
+	t.Run("DDD-81 ddd carries a runnable example that restores stored events and gives their payloads to the Evolve of an aggregate with no field of ddd", func(t *testing.T) {
 		file := parseGoFile(t, dddExamples)
 
 		wanted := []string{"ExampleRestoreEvent"}
@@ -764,25 +888,20 @@ func TestRepositoryRules(t *testing.T) {
 			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
 		}
 
-		lines := strings.Split(strings.TrimSpace(exampleOutput(file, "RestoreEvent")), "\n")
-		if diff := cmp.Diff("0", lines[len(lines)-1]); diff != "" {
-			t.Errorf("the last output line of ExampleRestoreEvent is not the count of uncommitted events, 0 (-want +got):\n%s", diff)
-		}
-	})
+		aggregate := checkExampleAggregate(t, file)
+		use := useOf(file, "ExampleRestoreEvent")
 
-	t.Run("DDD-74 the documentation of NewStateChanges and of ErrAmbiguousStateChange states that one event never represents two facts relevant to the business, so each payload type has one state change", func(t *testing.T) {
-		docs := declarationDocs(t, "ddd")
-
-		for _, name := range []string{"NewStateChanges", "ErrAmbiguousStateChange"} {
-			documentation, declared := docs[name]
-			if !declared {
-				t.Errorf("ddd declares no %s", name)
-				continue
+		for _, called := range []string{"ddd.RestoreEvent", "Evolve"} {
+			if use.calls[called] == 0 {
+				t.Errorf("ExampleRestoreEvent and the declarations of %s it calls never call %s", dddExamples, called)
 			}
-			for _, phrase := range []string{oneEventOneFact, "each payload type has exactly one state change in the table"} {
-				if !strings.Contains(strings.ToLower(documentation), phrase) {
-					t.Errorf("the doc comment of ddd.%s does not state %q:\n%s", name, phrase, documentation)
-				}
+		}
+		if !slices.Contains(aggregate.recorders(), "record") {
+			t.Errorf("the methods of %s that apply a fact, %v, lack its local record: the reading of the aggregate is broken", aggregate.name, aggregate.recorders())
+		}
+		for _, name := range []string{"ddd.NewEvent", "ddd.NewAggregateEvent", "record"} {
+			if use.calls[name] != 0 {
+				t.Errorf("ExampleRestoreEvent calls %s %d times, want none: a restored fact is applied through Evolve, neither created nor recorded again", name, use.calls[name])
 			}
 		}
 	})

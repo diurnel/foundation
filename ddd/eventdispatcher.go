@@ -45,9 +45,10 @@ type EventPublisher[P any] interface {
 // package.
 //
 // There is one dispatcher per event type E, the sealed interface of the
-// payloads of an aggregate: the events an Aggregate[E] records are
-// published on an EventDispatcher[E], and a handler of another type does
-// not compile as an argument of Subscribe.
+// facts of an aggregate: the event a repository's save returned for a fact
+// of the aggregate is an Event[E] and is published on an
+// EventDispatcher[E], and a handler of another type does not compile as an
+// argument of Subscribe.
 //
 // The zero EventDispatcher is usable. A dispatcher is safe for concurrent
 // use and must not be copied after first use. No lock is held while a

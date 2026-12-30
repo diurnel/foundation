@@ -20,7 +20,7 @@ The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the
 | Package | Kind | What it does |
 | --- | --- | --- |
 | [`marshaling`](marshaling) | Capability package, core | Turns a value into bytes under a name, and a name and bytes back into a value. |
-| [`ddd`](ddd) | Capability package, core | Entities, aggregates that record and apply their events, typed events dispatched in process, and specifications composed from business rules. |
+| [`ddd`](ddd) | Capability package, core | Typed events that wrap the facts of an aggregate whose domain imports nothing of the foundation, dispatched in process, one shape for handlers, and specifications composed from business rules. |
 | [`protobuf`](protobuf) | Adapter module | The protobuf format for `marshaling`. |
 
 ## Development

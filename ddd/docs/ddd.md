@@ -1,55 +1,55 @@
 # DDD
 
-This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the typed path, the aggregate rule, the command-handler rule, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
+This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the domain that imports nothing of `ddd`, the typed path, the command-handler rule, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
 
 ## The problem
 
-A domain model needs a few mechanical pieces before any business rule is written: an identity that does not change, a place where an aggregate keeps what happened until it is saved, an event a handler can read without guessing its type, a way to call what listens to an event, and a way to compose rules. Written by hand in each product, they drift apart and repeat the same defects.
+A domain model is used through a few mechanical pieces: an event a handler can read without guessing its type, which says which aggregate it belongs to, a way to call what listens to an event, and a way to compose rules. Written by hand in each product, they drift apart and repeat the same defects.
 
 `ddd` is the capability package that holds these pieces. It imports no other package of the foundation and performs no I/O: it saves nothing, sends nothing and writes no log.
 
-## An aggregate typed by its events
+## The domain imports nothing of `ddd`
 
-Everything in the typed path follows from one type parameter, `E`: `Aggregate[E]` records only a payload that implements `E`, `Record` returns an `Event[E]`, an `EventDispatcher[E]` delivers it, and a handler subscribed with `On` receives it as an `Event[P]`, where `P` is the payload type the handler asked for.
+The domain package of a product declares its aggregates and their facts in plain Go and imports nothing of the foundation. A type of the foundation inside the domain would tie the domain to how it is saved, and changing one would mean changing the other. `ddd` therefore offers no aggregate to embed: the aggregate is the product's own struct, and `ddd` starts where a fact leaves the domain.
+
+### Facts and their sealed interface
+
+A fact is a struct that carries the data of what happened and an `EventName` that returns a constant. The facts of an aggregate share an interface with an unexported `evolve` method:
 
 ```go
-// OrderEvent is what an order records.
+// OrderEvent is a fact of an order.
 type OrderEvent interface {
-	ddd.EventNamer
-	orderEvent()
+	EventName() string
+	evolve(o *Order)
 }
 
 type OrderPlaced struct {
 	Total int
 }
 
-func (OrderPlaced) EventName() string { return "ordering.OrderPlaced" }
-func (OrderPlaced) orderEvent()       {}
+func (OrderPlaced) EventName() string  { return "ordering.OrderPlaced" }
+func (p OrderPlaced) evolve(o *Order) { o.placedWith(p) }
 
 type OrderCancelled struct {
 	Reason string
 	Refund int
 }
 
-func (OrderCancelled) EventName() string { return "ordering.OrderCancelled" }
-func (OrderCancelled) orderEvent()       {}
+func (OrderCancelled) EventName() string  { return "ordering.OrderCancelled" }
+func (c OrderCancelled) evolve(o *Order) { o.cancelledWith(c) }
 
 func (c OrderCancelled) RefundAmount() int { return c.Refund }
 ```
 
-### Why `E` is sealed
+The unexported method can be declared only in the package that declares `OrderEvent`, so only the facts of the order are an `OrderEvent`: the fact of another aggregate fails to compile where an `OrderEvent` is expected, in the domain, in `Publish` and in a handler given to `Subscribe`; a handler given to `On` for a payload outside `OrderEvent`, or for an interface wider than `OrderEvent` such as `any`, is refused with `ErrForeignEvent` when the application starts. `OrderEvent` has the method set of `ddd.EventNamer` without naming it, so it is the type argument of `NewAggregateEvent` and of the dispatcher with no import in the domain.
 
-An interface that only embeds `ddd.EventNamer` is implemented by every payload of every aggregate, so `Record` would accept them all. The unexported marker method, `orderEvent()`, can be declared only in the package that declares `OrderEvent`, so only the payloads of the order are an `OrderEvent`, and the payload of another aggregate fails to compile as an argument of `Record`. The same `E` types the dispatcher and the table of state changes, so the mistake is caught at each of them by the compiler.
+### Why the fact calls the aggregate
 
-### Why the event carries the fact and the identity as fields
+`evolve` does not assign the fields of the order: it calls an unexported method of the order, which does. The order owns every assignment, and a fact knows only which method applies it. This is double dispatch: the call `fact.evolve(o)` chooses the method by the type of the fact, with no type switch. A fact with no `evolve` is not an `OrderEvent`, so a fact whose state change was forgotten does not compile.
 
-A payload carries the data of the fact and nothing else: `OrderPlaced` holds the total, not the ID of the order. The event that wraps it carries the name and the ID of the aggregate that recorded it, in `AggregateName()` and `AggregateID()`, read from a field of the event that `Record` fills. The identity is never read from the metadata: metadata is technical context that a transport may drop or rewrite, and an event that lost its metadata would then lose the aggregate it belongs to. Keeping the identity out of the payload also means a domain method cannot record a payload with the ID of another aggregate.
+### A domain method applies its fact and returns it
 
-What a handler receives is that fact, not the whole aggregate: the handler of `OrderPlaced` reads the total from the payload and the order from `AggregateID()`.
-
-## The aggregate and its state changes
-
-A product embeds `ddd.Aggregate[E]` in its own struct. Following the aggregate rule, a domain method validates, records one event and returns it, and the state changes only in a state change of the table:
+A domain method validates, applies the fact it decided through a local `record` and returns the fact:
 
 ```go
 var (
@@ -58,45 +58,44 @@ var (
 )
 
 type Order struct {
-	ddd.Aggregate[OrderEvent]
-
+	id        string
 	placed    bool
 	cancelled bool
 	total     int
 }
 
 func NewOrder(id string) *Order {
-	return &Order{Aggregate: ddd.NewAggregate[OrderEvent](id, "ordering.Order")}
+	return &Order{id: id}
 }
 
-var orderStateChanges = ddd.NewStateChanges[OrderEvent](
-	ddd.Apply((*Order).placedWith),
-	ddd.Apply((*Order).cancelledWith),
-)
-
-func (o *Order) ApplyEvent(event ddd.Event[OrderEvent]) error {
-	return orderStateChanges.Apply(o, event)
-}
-
-func (o *Order) Place(total int) (ddd.Event[OrderEvent], error) {
+func (o *Order) Place(total int) (OrderEvent, error) {
 	if o.placed {
 		return nil, ErrAlreadyPlaced
 	}
 
-	return o.Record(o, OrderPlaced{Total: total})
+	return o.record(OrderPlaced{Total: total}), nil
 }
 
-func (o *Order) Cancel(reason string) (ddd.Event[OrderEvent], error) {
+func (o *Order) Cancel(reason string) (OrderEvent, error) {
 	if !o.placed || o.cancelled {
 		return nil, ErrNotPlaced
 	}
 
-	return o.Record(o, OrderCancelled{Reason: reason, Refund: o.total})
+	return o.record(OrderCancelled{Reason: reason, Refund: o.total}), nil
 }
 
-func (o *Order) placedWith(event OrderPlaced) {
+// Evolve applies a fact decided before, such as one restored from a store.
+func (o *Order) Evolve(fact OrderEvent) { fact.evolve(o) }
+
+func (o *Order) record(fact OrderEvent) OrderEvent {
+	fact.evolve(o)
+
+	return fact
+}
+
+func (o *Order) placedWith(fact OrderPlaced) {
 	o.placed = true
-	o.total = event.Total
+	o.total = fact.Total
 }
 
 func (o *Order) cancelledWith(OrderCancelled) {
@@ -104,78 +103,50 @@ func (o *Order) cancelledWith(OrderCancelled) {
 }
 ```
 
-The event `Place` returns is named `ordering.OrderPlaced`, the name its payload gives, and carries `ordering.Order` and the ID of the order in `AggregateName()` and `AggregateID()`.
+Applying the fact before returning it keeps the state current: when a domain method returns, the order already holds the state its fact describes, so a second domain method called in the same cycle decides on that state. The repository that saves the order only writes the fact; it applies nothing, and a save that is retried changes nothing twice.
 
-### Why `Record` applies the event
+`Evolve` is the exported door the repository uses when it loads an aggregate: it gives each stored fact to `Evolve`, in order, once [restored](#restoring-a-stored-event) with `RestoreEvent`. `Evolve` validates nothing and decides nothing, since the fact was decided when it was first returned.
 
-`Record` gives the event to the `ApplyEvent` of the aggregate it is given, and keeps the event only when `ApplyEvent` returned nil. Three things follow:
-
-- The state is never behind its events. When a domain method returns, the aggregate already holds the state its event describes, so a second domain method called in the same cycle decides on the current state, and an aggregate keeps no event it did not apply.
-- A save that is retried applies nothing twice. Every uncommitted event is already applied, so the code that saves the aggregate only writes; it can run again after a failure without changing the state a second time.
-- The same `ApplyEvent` serves both paths: `Record` calls it for a new event, and the code that loads an aggregate from its events calls it for each of them, in order, once [restored](#restoring-a-stored-event) with `RestoreEvent`.
-
-The aggregate is given to `Record` as its `EventApplier` rather than stored in the `Aggregate` at construction, so the zero `Aggregate` records and an aggregate is not tied to one pointer of itself.
-
-### Why a table and not a type switch
-
-The architecture this package serves, [diurnel/arch-spec](https://github.com/diurnel/arch-spec), decides that only the aggregate changes its attributes, and that it does so in one method for each event. A `StateChanges` table holds those methods, one entry for each payload type, and `ApplyEvent` delegates to it. A type switch over the payloads would gather every change of the aggregate into one method that grows with each event, and a forgotten case would be silently skipped; the table returns `ErrUnappliedEvent` for a payload it has no entry for, and the state change of each event is a method of its own that a reader finds by name.
-
-An entry, a `StateChange`, is written `ddd.Apply((*Order).placedWith)`: both type arguments are inferred from the method expression. The type argument of `NewStateChanges` is the event type `E`, so an event of another aggregate fails to compile as the argument of `Apply`. An entry of a concrete payload type that does not implement `E` compiles but never matches; an entry of an interface type matches every payload that implements that interface.
-
-### One event, one fact
-
-One event never represents two facts relevant to the business. Each payload type therefore has exactly one state change in the table, and a table in which two entries accept one payload, such as two entries of one payload type, or an entry of an interface and an entry of a payload that implements it, refuses that payload with `ErrAmbiguousStateChange`.
-
-### Not the State pattern
-
-`StateChanges` is not the State pattern of the Gang of Four. No state object is swapped, and the table decides nothing: what a command may do is decided in the domain method, before `Record`. A state change applies a fact that was already decided, validates nothing and returns nothing.
+The identity of an entity inside an aggregate, such as a line of an order, is assigned by the domain method and carried in the fact, never created while a fact is applied, so every replay rebuilds the same entities.
 
 ### A rejected command and a negative outcome
 
-A command the aggregate refuses is an error: the domain method returns the error and no event, never calls `Record`, and the aggregate is unchanged. A negative outcome that the business cares about, such as a declined payment, is a fact: the domain method records it as an event, like any other, and returns it with a nil error. The examples `ExampleAggregate_Record_rejected` and `ExampleAggregate_Record_negativeOutcome` show both.
+A command the aggregate refuses is an error: the domain method returns the error and no fact, applies nothing, and the aggregate is unchanged. A negative outcome that the business cares about, such as a declined payment, is a fact: the domain method applies it and returns it with a nil error, like any other. The examples `ExampleNewAggregateEvent_rejected` and `ExampleNewAggregateEvent_negativeOutcome` show both.
 
-### The uncommitted events
+## The event of an aggregate
 
-`Aggregate` keeps the **uncommitted events**, the events recorded since the last commit. Two parties touch them, each through its own methods:
-
-| Who | Method | What it does |
-| --- | --- | --- |
-| The aggregate's own domain methods | `Record(aggregate, payload, metadata...)` | Creates the event, applies it, keeps it at the end of the uncommitted events and returns it. |
-| The code that saves the aggregate, outside this package | `UncommittedEvents()` | Returns a copy of them, in the order of recording. |
-| The same code, once the save succeeded | `CommitEvents()` | Forgets them. |
-
-Recording delivers nothing. A command handler calls neither of the last two methods: it publishes the event the domain method returned. The example `ExampleAggregate_CommitEvents` shows what the code that saves an aggregate does with them.
-
-`Record` is the only way to add an event, and any code that holds the aggregate can call it, because it is promoted with the other methods. Deciding who may call it is the product's to restrict, for instance by handing other packages an interface that leaves it out.
-
-### Embedding through an unexported alias
-
-Embedding `ddd.Aggregate[E]` by value gives the product's struct an exported field named `Aggregate`. The package forbids changing the ID or the name of an aggregate, but it cannot forbid replacing the whole value: code that holds an `*Order` can write `order.Aggregate = ddd.NewAggregate[OrderEvent](...)` and give the order another identity and no events. A product that wants the compiler to forbid that embeds through an unexported alias:
+`NewAggregateEvent(aggregate, payload, metadata...)` wraps a fact into an `Event[P]` of its aggregate: its `AggregateName()` and `AggregateID()` are the name and the ID of the `Entity` it is given. It is what a repository calls when it saves the fact a domain method returned. It checks the payload as `NewEvent` does, then refuses an `Entity` whose ID or name is empty, the zero `Entity` among them, with `ErrIncompleteEvent`:
 
 ```go
-type aggregate = ddd.Aggregate[OrderEvent]
-
-type Order struct {
-	aggregate
-
-	placed bool
-	total  int
+placed, err := order.Place(250)
+if err != nil {
+	return err
 }
 
-func NewOrder(id string) *Order {
-	return &Order{aggregate: ddd.NewAggregate[OrderEvent](id, "ordering.Order")}
+event, err := ddd.NewAggregateEvent(ddd.NewEntity("order-42", "ordering.Order"), placed)
+if err != nil {
+	return err
 }
+
+fmt.Println(event.EventName())   // ordering.OrderPlaced
+fmt.Println(event.AggregateID()) // order-42
 ```
 
-The field is now named `aggregate` and is unexported, so code outside the product's package can neither read nor assign it. The methods are still promoted and exported.
+`Place` returns the fact as an `OrderEvent`, so the event is an `Event[OrderEvent]` and is published on an `EventDispatcher[OrderEvent]`. The example `ExampleNewAggregateEvent` shows an accepted command wrapped this way.
+
+### Why the event carries the identity as a field
+
+A fact carries the data of what happened and nothing else: `OrderPlaced` holds the total, not the ID of the order. The event that wraps it carries the name and the ID of the aggregate, in `AggregateName()` and `AggregateID()`, read from a field of the event that `NewAggregateEvent` fills. The identity is never read from the metadata: metadata is technical context that a transport may drop or rewrite, and an event that lost its metadata would then lose the aggregate it belongs to. Keeping the identity out of the fact also means a domain method cannot return a fact with the ID of another aggregate.
+
+What a handler receives is that fact, not the whole aggregate: the handler of `OrderPlaced` reads the total from the payload and the order from `AggregateID()`.
 
 ## Entities
 
-An entity is distinguished by its identity, not by its attributes. `Entity` holds an ID, which tells one entity from another, and a name, which says what kind of entity it is, such as `billing.Customer`. Both are fixed by `NewEntity`, with no setter and no exported field. `Equals` compares the ID only, through the interface `IDer`.
+`Entity` is the identity `NewAggregateEvent` wraps a fact with: an ID, which tells one aggregate from another, and a name, which says what kind of aggregate it is, such as `ordering.Order`. Both are fixed by `NewEntity`, with no setter and no exported field; `ID` and `Name` read them.
 
 ## Events
 
-There is one event type, `Event[P]`. `Record` creates the events of an aggregate, and `NewEvent` creates an event that no aggregate recorded, whose `AggregateName()` and `AggregateID()` are empty:
+There is one event type, `Event[P]`. `NewAggregateEvent` creates the event of an aggregate, and `NewEvent` creates an event that belongs to no aggregate, whose `AggregateName()` and `AggregateID()` are empty:
 
 ```go
 event, err := ddd.NewEvent(OrderPlaced{Total: 250}, ddd.Metadata{"correlation-id": "request-7"})
@@ -187,21 +158,25 @@ fmt.Println(event.EventName())     // ordering.OrderPlaced
 fmt.Println(event.Payload().Total) // 250, with no type assertion
 ```
 
-The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload, and is read and written with `Get`, `Set`, `Del` and `Keys`; the package writes no entry of its own into it. `NewEvent`, `Record` and `RestoreEvent` copy the metadata they are given and `Metadata()` returns a copy, so the metadata of an event cannot be changed after it is created. The payload is held as given and the event reads its name from it on each call, so a payload held by pointer changes whenever its holder changes it; this is one more reason a payload is a value that carries data only, with an `EventName` that returns a constant.
+The ID of an event is a UUID version 7: its first 48 bits are the instant of creation in milliseconds, so IDs sort by the millisecond of creation, and `OccurredAt()` is that same instant. `Metadata` is the technical context that travels with the event, such as a correlation identifier, kept apart from the payload, and is read and written with `Get`, `Set`, `Del` and `Keys`; the package writes no entry of its own into it. `NewEvent`, `NewAggregateEvent` and `RestoreEvent` copy the metadata they are given and `Metadata()` returns a copy, so the metadata of an event cannot be changed after it is created. The payload is held as given and the event reads its name from it on each call, so a payload held by pointer changes whenever its holder changes it; this is one more reason a payload is a value that carries data only, with an `EventName` that returns a constant.
 
 `Event[P]` is an interface: a store or an adapter may supply its own implementation.
 
+### A payload is plain data
+
+A payload type embeds, at any depth of embedded structs, no value of a kind that can be nil: an interface, a pointer, a map, a slice, a function, a channel or an unsafe pointer. A payload held by pointer is judged by the type it points to. `NewEvent`, `NewAggregateEvent` and `RestoreEvent` refuse any other payload with `ErrOpaquePayload`, after `ErrNilPayload` and before they call `EventName()`, so no method of a refused payload runs. The reason is the method set of a struct: Go counts in it the methods promoted from an embedded field, so a struct that embeds an `EventNamer` interface, or a pointer to a type with an `EventName`, satisfies `EventNamer` even when that field is nil, and calling `EventName()` on it would panic; a struct that embeds a function, map, slice or channel type whose own `EventName` uses the value panics the same way when that value is nil. No constraint can refuse such a type at compile time, and recovering from the panic would hide the mistake, so the type is checked instead. Only embedded fields are looked at, since only they promote methods; a named field of any kind, one that can be nil included, is free: it is data the package never calls. A struct embedded by value is looked at in turn. The check is on the type alone: a payload whose type embeds a value of one of those kinds is refused even when the type declares its own `EventName` and even when the embedded field is not nil.
+
 ### Restoring a stored event
 
-`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A repository that loads an aggregate gives each restored event to its `ApplyEvent`, which changes the state and records nothing; `Record` would record a new event that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row. The example `ExampleRestoreEvent` shows a repository that loads an invoice this way.
+`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A record with a zero `Aggregate` restores an event that belongs to no aggregate. A repository that loads an aggregate gives the payload of each restored event to the aggregate's `Evolve`, which changes the state and decides nothing; `NewEvent` or `NewAggregateEvent` would create a new event, with a new ID and instant, that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row. The example `ExampleRestoreEvent` shows a repository that loads an invoice this way.
 
 ## The dispatcher
 
 An `EventDispatcher` delivers the events published on it to the handlers subscribed to it, inside the process, synchronously, in the cycle that published them. It is not a message bus: delivery to other processes belongs to messaging, outside this package.
 
-There is one dispatcher per event type `E`: the events of an `Aggregate[E]` are published on an `EventDispatcher[E]`. A handler is subscribed in one of two ways:
+There is one dispatcher per event type `E`, the sealed interface of the facts of an aggregate: the events `NewAggregateEvent` wraps those facts into are `Event[E]` values, published on an `EventDispatcher[E]`. A handler is subscribed in one of two ways:
 
-- `On` subscribes a function of `Event[P]` and gives it only the events whose payload is a `P`, with the payload already typed. It chooses by the type of the payload, never by the name of the event. `P` may be an interface that several payload types implement.
+- `On` subscribes a function of `Event[P]` and gives it only the events whose payload is a `P`, with the payload already typed. It chooses by the type of the payload, never by the name of the event. `On` accepts a `P` that can be assigned to `E`: a type of payload of `E`, or an interface whose every value is an `E`, which is `E` itself or an interface that embeds `E` and adds methods, as `Refundable` below. The handler receives every event whose payload has type `P` or implements `P`. Every other `P` is refused with `ErrForeignEvent`: a type that is not a payload of `E`, and an interface not every value of which is an `E`, such as `any`, an interface with fewer methods than `E` or one `E` does not implement.
 - `Subscribe` takes an `EventHandler[E]` and, optionally, event names. Its handler receives each event as an `Event[E]`, which suits a handler that treats every event alike.
 
 ```go
@@ -234,7 +209,7 @@ audit := ddd.EventHandlerFunc[OrderEvent](func(ctx context.Context, event ddd.Ev
 err = domainEvents.Subscribe(audit, "ordering.OrderPlaced", "ordering.OrderCancelled")
 ```
 
-The handler subscribed with `On` holds no type switch and no type assertion. `On` returns `ErrForeignEvent` when a `P` cannot be assigned to `E`; it does so when it is called, which is when the application starts, because Go has no constraint that says one type parameter can be assigned to another.
+The handler subscribed with `On` holds no type switch and no type assertion. `On` returns `ErrForeignEvent` when a `P` cannot be assigned to `E`: a type that is not a payload of `E`, or an interface not every value of which is an `E`; it does so when it is called, which is when the application starts, because Go has no constraint that says one type parameter can be assigned to another.
 
 Subscriptions are wiring, done when the application starts; there is no way to cancel one. The order of delivery, the first error that stops a publish, the context checked before each handler and the nil context are stated in the doc comment of `Publish`. `EventSubscriber` and `EventPublisher` name the two halves, for code that should be given only one of them, such as a command handler that only publishes.
 
@@ -259,7 +234,7 @@ type PlaceOrder struct {
 
 type Orders interface {
 	Load(ctx context.Context, id string) (*Order, error)
-	Save(ctx context.Context, order *Order) error
+	Save(ctx context.Context, order *Order, fact OrderEvent) (ddd.Event[OrderEvent], error)
 }
 
 func placeOrder(orders Orders, domainEvents ddd.EventPublisher[OrderEvent]) ddd.HandlerFunc[PlaceOrder, string] {
@@ -274,20 +249,21 @@ func placeOrder(orders Orders, domainEvents ddd.EventPublisher[OrderEvent]) ddd.
 			return "", err
 		}
 
-		if err := orders.Save(ctx, order); err != nil {
+		event, err := orders.Save(ctx, order, placed)
+		if err != nil {
 			return "", err
 		}
 
-		if err := domainEvents.Publish(ctx, placed); err != nil {
+		if err := domainEvents.Publish(ctx, event); err != nil {
 			return "", err
 		}
 
-		return order.ID(), nil
+		return command.OrderID, nil
 	}
 }
 ```
 
-`orders.Save` is the code that saves the aggregate: it reads and commits the uncommitted events, and the handler does neither.
+`orders.Save` is the repository: it writes the fact, wraps it with `NewAggregateEvent` and returns the event. The handler decides nothing: the domain method decided, and the handler only carries the fact from the domain to the store and the event from the store to the dispatcher. A handler that creates an aggregate does the same with a new one in place of `Load`.
 
 ## Specification
 
@@ -329,43 +305,39 @@ The cost is the one `append` has: the returned specification must be used, becau
 
 | Mistake | Where it fails |
 | --- | --- |
-| Recording the payload of another aggregate | Compile time: the payload does not implement `E`. |
-| Giving `Record` an applier with no `ApplyEvent` | Compile time: the value is not an `EventApplier[E]`. |
+| Returning the fact of another aggregate from a domain method | Compile time: the fact does not implement the sealed interface. |
+| A fact with no state change | Compile time: a fact with no `evolve` does not implement the sealed interface. |
 | A payload type with no `EventName()` | Compile time: the type is not an `EventNamer`. |
-| An event of another event type given to `Apply` of a `StateChanges` table | Compile time: the table was declared with `NewStateChanges[E]` and `Apply` takes an `Event[E]`. |
 | A handler of one type subscribed with `Subscribe` to a dispatcher of another | Compile time: the handler is not an `EventHandler` of the dispatcher's type. |
 | Reading a payload as the wrong type | Compile time with `On`: the handler receives an `Event[P]` and `Payload()` returns a `P`. A handler subscribed with `Subscribe` receives an `Event[E]`, and reading one payload type out of it is the handler's own type assertion. |
-| A handler subscribed with `On` whose payload type does not belong to the dispatcher | When the application starts: `On` returns `ErrForeignEvent`. |
-| A nil payload or an empty event name | Run time: `ErrNilPayload` or `ErrUnnamedEvent`. |
-| A record with no ID or a zero instant given to `RestoreEvent` | Run time: `ErrIncompleteEvent`. |
-| A nil applier given to `Record` | Run time: `ErrNilApplier`. |
-| A payload the table has no state change for, two state changes for, or a nil state change in the table | Run time: `ErrUnappliedEvent`, `ErrAmbiguousStateChange` or `ErrNilStateChange`, the first time such an event is applied. |
+| A handler subscribed with `On` whose payload type cannot be assigned to the event type of the dispatcher: a type that is not one of its payloads, or an interface wider than it | When the application starts: `On` returns `ErrForeignEvent`. |
 | A nil handler given to `Subscribe` or `On` | When the application starts: `Subscribe` or `On` returns `ErrNilHandler`. |
+| A nil payload or an empty event name | Run time: `ErrNilPayload` or `ErrUnnamedEvent`. |
+| A payload whose type embeds a value of a kind that can be nil: an interface, a pointer, a map, a slice, a function, a channel or an unsafe pointer | Run time: `ErrOpaquePayload`, before `EventName()` is called. |
+| A record with no ID or a zero instant given to `RestoreEvent` | Run time: `ErrIncompleteEvent`. |
+| An `Entity` with no ID or no name given to `NewAggregateEvent` | Run time: `ErrIncompleteEvent`. |
 | A nil event or a nil context given to `Publish` | Run time: `ErrNilEvent` or `ErrNilContext`. |
 | A specification given a nil rule or a nil violation | Run time: `ErrInvalidSpecification`, when `SatisfiedBy` is called. |
 
-The run-time cases are not caught at compile time because the language cannot express them: whether a value is nil, what a method returns and which entries a table holds are known only when the program runs.
+The run-time cases are not caught at compile time because the language cannot express them: whether a value is nil and what a method returns are known only when the program runs, and no constraint can say that a struct embeds no value of a kind that can be nil (see [A payload is plain data](#a-payload-is-plain-data)).
 
 ## Errors
 
-Every error the package originates matches one of twelve values under `errors.Is`.
+Every error the package originates matches one of nine values under `errors.Is`.
 
 | Error | When |
 | --- | --- |
-| `ErrNilPayload` | `NewEvent`, `RestoreEvent`, `Record` or `Apply` of a `StateChanges` table is given a nil payload: a nil interface, or a nil pointer, map, slice, function or channel held as the payload; or that `Apply` is given a nil event, or a nil pointer held as the event. Nothing is created, recorded or applied. |
-| `ErrUnnamedEvent` | `NewEvent`, `RestoreEvent` or `Record` is given a payload whose `EventName()` returns the empty string. Nothing is created or recorded. |
-| `ErrIncompleteEvent` | `RestoreEvent` is given an `EventRecord` whose `ID` is empty or whose `OccurredAt` is the zero time. No event is restored. |
-| `ErrNilApplier` | `Record` is given a nil `EventApplier`, or one that holds a nil pointer. Nothing is recorded. |
-| `ErrUnappliedEvent` | `Apply` of a `StateChanges` table is given a payload that no entry accepts. No state change is applied, so `Record` keeps nothing. |
-| `ErrAmbiguousStateChange` | `Apply` of a `StateChanges` table is given a payload that more than one entry accepts. No state change is applied. |
-| `ErrNilStateChange` | `Apply` of a `StateChanges` table that holds an entry built with a nil function, or the zero `StateChange`, is given any non-nil payload. No state change is applied. |
+| `ErrNilPayload` | `NewEvent`, `NewAggregateEvent` or `RestoreEvent` is given a nil payload: a nil interface, or a nil pointer, map, slice, function or channel held as the payload. Nothing is created or restored. |
+| `ErrOpaquePayload` | `NewEvent`, `NewAggregateEvent` or `RestoreEvent` is given a payload whose type, or the type its pointer points to, embeds, at any depth of embedded structs, a value of a kind that can be nil: an interface, a pointer, a map, a slice, a function, a channel or an unsafe pointer. A named field of any kind is free. No method of the payload is called; nothing is created or restored. |
+| `ErrUnnamedEvent` | `NewEvent`, `NewAggregateEvent` or `RestoreEvent` is given a payload whose `EventName()` returns the empty string. Nothing is created or restored. |
+| `ErrIncompleteEvent` | `RestoreEvent` is given an `EventRecord` whose `ID` is empty or whose `OccurredAt` is the zero time, or `NewAggregateEvent` is given an `Entity` whose ID or name is empty. No event is restored or created. |
 | `ErrNilHandler` | `Subscribe` is given a nil handler, or one that holds a nil function, pointer, map, slice or channel; or `On` is given a nil function. Nothing is subscribed. |
-| `ErrForeignEvent` | `On` is given a function of `Event[P]` and a dispatcher of `E` to which a `P` cannot be assigned. Nothing is subscribed. |
+| `ErrForeignEvent` | `On` is given a function of `Event[P]` and a dispatcher of `E` to which a `P` cannot be assigned: a type that is not a payload of `E`, or an interface not every value of which is an `E`, such as `any`. Nothing is subscribed. |
 | `ErrNilEvent` | `Publish` is given a nil event, or a nil pointer held as an event, anywhere among its events. No handler is called, not even for the events before it. |
 | `ErrNilContext` | `Publish` is given a nil context, with or without events. No handler is called. |
 | `ErrInvalidSpecification` | `SatisfiedBy` is called on a specification that cannot decide: the zero value, a nil specification, or one built or extended with a nil rule, a nil violation, or a nil pointer held as the violation. No rule is called. |
 
-An error returned by a handler, or by the `ApplyEvent` given to `Record`, is wrapped with the name of the event, so `errors.Is` and `errors.As` still reach it. The cases in which the package panics are listed in the package documentation.
+An error returned by a handler is wrapped with the name of the event, so `errors.Is` and `errors.As` still reach it. The cases in which the package panics are listed in the package documentation.
 
 ## Testing with `dddtest`
 
@@ -386,7 +358,7 @@ Its zero value is ready, and it is safe for concurrent use apart from `Err`, whi
 
 ## What the package does not do
 
-- It does not save or load an aggregate, and it keeps no version of one.
+- It holds no aggregate: the aggregate is the product's own struct. It does not save or load one, and it keeps no version of one.
 - It does not deliver an event outside the process, retry a delivery or remember what it delivered.
 - It does not remove a subscription.
 - It opens no transaction and keeps no outbox.
