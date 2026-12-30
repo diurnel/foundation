@@ -11,7 +11,7 @@ The architecture this code serves is specified in [diurnel/arch-spec](https://gi
 - An adapter MUST live in its own Go module and MAY import the capability packages whose interfaces it implements.
 - No package MUST import `kernel`.
 - `compose` is the only core package that MAY import several capability packages.
-- A mistake SHOULD fail at compile time rather than at run time, whenever the API can be shaped to make it so.
+- A mistake SHOULD fail at compile time rather than at run time, whenever the API can be shaped to make it so. A check left to run time MUST return a sentinel error for every value a caller can pass, a value built to satisfy the constraint included, and its doc comment MUST say why the compiler cannot make it.
 - An API SHOULD use type parameters wherever they fit, in place of `any` with reflection or a type assertion left to the caller.
 - Packages live at the repository root, without a `pkg/` directory.
 - Each package MUST carry a `doc.go`, an `example_test.go` and, for conceptual material, its own `docs/` directory.
