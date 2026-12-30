@@ -24,6 +24,8 @@ The caller names the files or the package to review, and may name the requiremen
 
 - A capability package imports no other capability package; non-test core code imports only the standard library.
 - A mistake fails at compile time when the API can be shaped to make it so; type parameters take the place of `any` with reflection or a type assertion left to the caller.
+- Each run-time check (a sentinel error, `reflect`, a type assertion) is a compile-time failure not yet found: look for the signature, constraint or sealed interface that makes the compiler refuse the mistake, and report it when one exists. When none exists, its doc comment says why.
+- Trace every method the library calls on a value the caller supplies, including a method promoted from an embedded interface or reached through a nil field, to a sentinel error. A path that ends in a panic is a finding, unless the `# Panics` section of `doc.go` lists it.
 - Tests use `testing` and `go-cmp`; test doubles are hand-written fakes in a `<package>test` package.
 - Each package carries `doc.go`, `example_test.go` and a `docs/` directory.
 - Names and prose use the GLOSSARY terms and the words its _Avoid_ lists never appear.
@@ -42,7 +44,7 @@ When a simpler shape breaks one of these, suggest the shape that keeps them: for
 
 **Go community conventions** (Effective Go, Go Code Review Comments, Go Doc Comments, Google Go Style Guide):
 
-- File names: lowercase with no separator, named after the main type of the file (`statechange.go`, `eventdispatcher.go`); an underscore appears only before a suffix the Go toolchain reads (`_test`, `_linux`, `_amd64`).
+- File names: lowercase with no separator, named after the main type of the file (`eventdispatcher.go`, `specification.go`); an underscore appears only before a suffix the Go toolchain reads (`_test`, `_linux`, `_amd64`).
 - Naming: the `-er` suffix names a one-method interface; a struct is named by what it is. No stutter with the package name (`ddd.DDDEvent`). Initialisms keep one case (`ID`, `URL`). Receiver names are short and consistent across methods.
 - Package API: the smallest exported surface that serves the caller; an exported function returns an exported type; the zero value is useful or documented as unusable.
 - Errors: sentinel errors are named `ErrX` and their text starts with the package name, lowercase, with no final period; wrapping uses `%w`; callers compare with `errors.Is` and `errors.As`.
