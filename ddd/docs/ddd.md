@@ -1,6 +1,6 @@
 # DDD
 
-This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the domain that imports nothing of `ddd`, the typed path, the command-handler rule, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
+This document gives the reasons behind `ddd` and the details of each part. The package documentation, `go doc github.com/diurnel/foundation/ddd`, states the rules this document starts from: the domain that imports nothing of the foundation, the typed path, the command-handler rule, the errors and the panics. The doc comment of each identifier is the reference for that identifier.
 
 ## The problem
 
@@ -8,7 +8,7 @@ A domain model is used through a few mechanical pieces: an event a handler can r
 
 `ddd` is the capability package that holds these pieces. It imports no other package of the foundation and performs no I/O: it saves nothing, sends nothing and writes no log.
 
-## The domain imports nothing of `ddd`
+## The domain imports nothing of the foundation
 
 The domain package of a product declares its aggregates and their facts in plain Go and imports nothing of the foundation. A type of the foundation inside the domain would tie the domain to how it is saved, and changing one would mean changing the other. `ddd` therefore offers no aggregate to embed: the aggregate is the product's own struct, and `ddd` starts where a fact leaves the domain.
 
@@ -168,7 +168,7 @@ A payload type embeds, at any depth of embedded structs, no value of a kind that
 
 ### Restoring a stored event
 
-`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A record with a zero `Aggregate` restores an event that belongs to no aggregate. A repository that loads an aggregate gives the payload of each restored event to the aggregate's `Evolve`, which changes the state and decides nothing; `NewEvent` or `NewAggregateEvent` would create a new event, with a new ID and instant, that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row. The example `ExampleRestoreEvent` shows a repository that loads an invoice this way.
+`RestoreEvent(payload, record)` rebuilds an event created before from its payload and an `EventRecord`, what a store kept of it: the ID, the aggregate, the metadata and the instant. It creates no ID and reads no clock, and it accepts an ID that is not a UUID version 7, since a store may hold events created elsewhere; a record with no ID or a zero instant is refused with `ErrIncompleteEvent`. A record with a zero `Aggregate` restores an event that belongs to no aggregate. A repository that loads an aggregate gives the payload of each restored event to the aggregate's `Evolve`, which changes the state and decides nothing; `NewEvent` or `NewAggregateEvent` would create a new event, with a new ID and instant, that the next save writes again. The version of an event in its stream is not a field of the event: it belongs to the store, which keeps it beside the row, and the repository of `es` puts it in the metadata of each event it restores, and of each event it saves, under `es.StreamVersionKey`. The example `ExampleRestoreEvent` shows a repository that loads an invoice this way.
 
 ## The dispatcher
 
@@ -232,14 +232,9 @@ type PlaceOrder struct {
 	Total   int
 }
 
-type Orders interface {
-	Load(ctx context.Context, id string) (*Order, error)
-	Save(ctx context.Context, order *Order, fact OrderEvent) (ddd.Event[OrderEvent], error)
-}
-
-func placeOrder(orders Orders, domainEvents ddd.EventPublisher[OrderEvent]) ddd.HandlerFunc[PlaceOrder, string] {
+func placeOrder(orders es.AggregateRepository[*Order, OrderEvent], domainEvents ddd.EventPublisher[OrderEvent]) ddd.HandlerFunc[PlaceOrder, string] {
 	return func(ctx context.Context, command PlaceOrder) (string, error) {
-		order, err := orders.Load(ctx, command.OrderID)
+		order, revision, err := orders.Load(ctx, command.OrderID)
 		if err != nil {
 			return "", err
 		}
@@ -249,7 +244,7 @@ func placeOrder(orders Orders, domainEvents ddd.EventPublisher[OrderEvent]) ddd.
 			return "", err
 		}
 
-		event, err := orders.Save(ctx, order, placed)
+		event, err := orders.Save(ctx, revision, placed)
 		if err != nil {
 			return "", err
 		}
@@ -263,7 +258,7 @@ func placeOrder(orders Orders, domainEvents ddd.EventPublisher[OrderEvent]) ddd.
 }
 ```
 
-`orders.Save` is the repository: it writes the fact, wraps it with `NewAggregateEvent` and returns the event. The handler decides nothing: the domain method decided, and the handler only carries the fact from the domain to the store and the event from the store to the dispatcher. A handler that creates an aggregate does the same with a new one in place of `Load`.
+`orders` is the repository of the persistence model `es`, which `ddd.md` does not describe: `Load` returns the order with an `es.Revision[OrderEvent]` and `Save` takes it with the fact, as `es/docs/es.md` explains. The handler decides nothing: the domain method decided, and the handler only carries the fact from the domain to the store and the event from the store to the dispatcher.
 
 ## Specification
 

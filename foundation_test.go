@@ -232,9 +232,62 @@ func suppressionsIn(t *testing.T, file string) []suppression {
 	return found
 }
 
-// dddExamples is the file that holds the examples of ddd, relative to the
-// root of the core.
-const dddExamples = "ddd/example_test.go"
+// dddExamples and esExamples are the files that hold the examples of ddd
+// and of es, relative to the root of the core.
+const (
+	dddExamples = "ddd/example_test.go"
+	esExamples  = "es/example_test.go"
+)
+
+// normalizedText returns text with every run of white space, line breaks
+// included, turned into one space, so that a phrase wrapped over several
+// lines of a comment or a page is found.
+func normalizedText(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// declarationDoc returns the doc comment of the type, function or method
+// of file named name, a method written as Type.Method, or "" when the file
+// declares none.
+func declarationDoc(t *testing.T, file, name string) string {
+	t.Helper()
+
+	for _, declaration := range parseGoFile(t, file).Decls {
+		switch declared := declaration.(type) {
+		case *ast.FuncDecl:
+			if declaredName(declared) == name {
+				return declared.Doc.Text()
+			}
+		case *ast.GenDecl:
+			if typeDeclares(declared, name) {
+				return declared.Doc.Text()
+			}
+		}
+	}
+
+	return ""
+}
+
+// declaredName returns the name of a function, or Type.Method for a
+// method, without the type parameters of the receiver.
+func declaredName(function *ast.FuncDecl) string {
+	if function.Recv == nil {
+		return function.Name.Name
+	}
+
+	receiver, _, _ := strings.Cut(receiverName(function), "[")
+
+	return receiver + "." + function.Name.Name
+}
+
+// typeDeclares reports whether declaration declares the type name.
+func typeDeclares(declaration *ast.GenDecl, name string) bool {
+	return slices.ContainsFunc(declaration.Specs, func(spec ast.Spec) bool {
+		typeSpec, ok := spec.(*ast.TypeSpec)
+
+		return ok && typeSpec.Name.Name == name
+	})
+}
 
 // parseGoFile returns the Go file parsed whole, with its comments.
 func parseGoFile(t *testing.T, file string) *ast.File {
@@ -290,15 +343,16 @@ func runnableExamples(t *testing.T, file *ast.File, wanted []string) []string {
 }
 
 // calledName returns the name a call is made by: "ddd.On" for a function of
-// the package ddd, and the bare name for any other function or method, such
-// as "record" for aggregate.record. Explicit type arguments are kept as
-// "[...]", so that ddd.On[E, P] is not taken for ddd.On.
+// the package ddd, likewise for es and estest, and the bare name for any
+// other function or method, such as "record" for aggregate.record.
+// Explicit type arguments are kept as "[...]", so that ddd.On[E, P] is not
+// taken for ddd.On.
 func calledName(fun ast.Expr) string {
 	switch called := fun.(type) {
 	case *ast.Ident:
 		return called.Name
 	case *ast.SelectorExpr:
-		return dddQualifier(called.X) + called.Sel.Name
+		return foundationQualifier(called.X) + called.Sel.Name
 	case *ast.IndexExpr:
 		return calledName(called.X) + "[...]"
 	case *ast.IndexListExpr:
@@ -308,11 +362,15 @@ func calledName(fun ast.Expr) string {
 	}
 }
 
-// dddQualifier returns "ddd." when x is the identifier ddd, and the empty
-// string otherwise.
-func dddQualifier(x ast.Expr) string {
-	if ident, ok := x.(*ast.Ident); ok && ident.Name == "ddd" {
-		return "ddd."
+// foundationPackages are the names of the packages of the foundation that
+// the examples import.
+var foundationPackages = []string{"ddd", "es", "estest"}
+
+// foundationQualifier returns "ddd." when x is the identifier ddd, likewise
+// for the other foundationPackages, and the empty string otherwise.
+func foundationQualifier(x ast.Expr) string {
+	if ident, ok := x.(*ast.Ident); ok && slices.Contains(foundationPackages, ident.Name) {
+		return ident.Name + "."
 	}
 
 	return ""
@@ -377,6 +435,120 @@ func (u *exampleUse) visit(node ast.Node) bool {
 	}
 
 	return true
+}
+
+// references reports whether the example, or a declaration it calls,
+// names the identifier name of the package pkg.
+func (u *exampleUse) references(pkg, name string) bool {
+	for decl := range u.visited {
+		found := false
+		ast.Inspect(decl.Body, func(node ast.Node) bool {
+			selector, ok := node.(*ast.SelectorExpr)
+			found = found || (ok && foundationQualifier(selector.X) == pkg+"." && selector.Sel.Name == name)
+
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+
+	return false
+}
+
+// commandHandlers returns the functions of file whose body, function
+// literals included, calls the methods Load, Save and Publish.
+func commandHandlers(file *ast.File) []*ast.FuncDecl {
+	var found []*ast.FuncDecl
+	for _, decl := range file.Decls {
+		function, ok := decl.(*ast.FuncDecl)
+		if ok && function.Body != nil && callsMethod(function.Body, "Load") && callsMethod(function.Body, "Save") && callsMethod(function.Body, "Publish") {
+			found = append(found, function)
+		}
+	}
+
+	return found
+}
+
+// domainMethodsCalled returns, sorted and once each, the methods of
+// domain that body calls itself.
+func domainMethodsCalled(body *ast.BlockStmt, domain []string) []string {
+	var called []string
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if selector, isSelector := call.Fun.(*ast.SelectorExpr); isSelector && slices.Contains(domain, selector.Sel.Name) {
+			called = append(called, selector.Sel.Name)
+		}
+
+		return true
+	})
+	slices.Sort(called)
+
+	return slices.Compact(called)
+}
+
+// methodCall returns the call of a method named method that expr is, or
+// nil.
+func methodCall(expr ast.Expr, method string) *ast.CallExpr {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return nil
+	}
+	if selector, isSelector := call.Fun.(*ast.SelectorExpr); isSelector && selector.Sel.Name == method {
+		return call
+	}
+
+	return nil
+}
+
+// boundTo returns the name of the identifier that the first assignment of
+// body from a call of the method named method binds to its result at
+// index, or "" when there is none.
+func boundTo(body *ast.BlockStmt, method string, index int) string {
+	name := ""
+	ast.Inspect(body, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || name != "" || len(assign.Rhs) != 1 || methodCall(assign.Rhs[0], method) == nil || index >= len(assign.Lhs) {
+			return name == ""
+		}
+		if ident, isIdent := assign.Lhs[index].(*ast.Ident); isIdent {
+			name = ident.Name
+		}
+
+		return false
+	})
+
+	return name
+}
+
+// argumentOf returns the name of the identifier that the first call in
+// body of the method named method passes at index, or "" when it passes
+// no identifier there.
+func argumentOf(body *ast.BlockStmt, method string, index int) string {
+	name, seen := "", false
+	ast.Inspect(body, func(node ast.Node) bool {
+		expr, ok := node.(ast.Expr)
+		call := (*ast.CallExpr)(nil)
+		if ok {
+			call = methodCall(expr, method)
+		}
+		if seen || call == nil {
+			return !seen
+		}
+		seen = true
+		if index < len(call.Args) {
+			if ident, isIdent := call.Args[index].(*ast.Ident); isIdent {
+				name = ident.Name
+			}
+		}
+
+		return false
+	})
+
+	return name
 }
 
 // callsAny reports whether the example called one of names.
@@ -452,11 +624,12 @@ func unexportedMethodOfOnePointer(method *ast.Field) (name, pointed string, ok b
 	return method.Names[0].Name, ident.Name, true
 }
 
-// usesDDD reports whether node names an identifier of the package ddd.
-func usesDDD(node ast.Node) bool {
+// usesFoundation reports whether node names an identifier of one of the
+// foundationPackages.
+func usesFoundation(node ast.Node) bool {
 	found := false
 	ast.Inspect(node, func(n ast.Node) bool {
-		if selector, ok := n.(*ast.SelectorExpr); ok && dddQualifier(selector.X) != "" {
+		if selector, ok := n.(*ast.SelectorExpr); ok && foundationQualifier(selector.X) != "" {
 			found = true
 		}
 
@@ -482,17 +655,46 @@ func (a exampleAggregate) methods(name string) []*ast.FuncDecl {
 // domainMethods returns the names of the methods of the aggregate that
 // return (events, error).
 func (a exampleAggregate) domainMethods() []string {
-	var names []string
+	decls := a.domainMethodDecls()
+	names := make([]string, 0, len(decls))
+	for _, method := range decls {
+		names = append(names, method.Name.Name)
+	}
+
+	return names
+}
+
+// domainMethodDecls returns the methods of the aggregate that return
+// (events, error).
+func (a exampleAggregate) domainMethodDecls() []*ast.FuncDecl {
+	var found []*ast.FuncDecl
 	for _, method := range a.methods(a.name) {
 		results := method.Type.Results
 		if results != nil && len(results.List) == 2 &&
 			types.ExprString(results.List[0].Type) == a.events &&
 			types.ExprString(results.List[1].Type) == "error" {
-			names = append(names, method.Name.Name)
+			found = append(found, method)
 		}
 	}
 
-	return names
+	return found
+}
+
+// factMethods returns the EventName and the seal method of every fact of
+// the aggregate: every type of the file, other than the aggregate, that
+// implements the seal method.
+func (a exampleAggregate) factMethods() []*ast.FuncDecl {
+	var found []*ast.FuncDecl
+	for _, decl := range a.file.Decls {
+		method, ok := decl.(*ast.FuncDecl)
+		if ok && method.Recv != nil && method.Name.Name == a.seal && receiverName(method) != a.name {
+			found = append(found, a.methods(receiverName(method))...)
+		}
+	}
+
+	return slices.DeleteFunc(found, func(method *ast.FuncDecl) bool {
+		return method.Name.Name != a.seal && method.Name.Name != "EventName"
+	})
 }
 
 // recorders returns the names of the methods of the aggregate that call
@@ -622,28 +824,42 @@ func receiverName(decl *ast.FuncDecl) string {
 
 // checkExampleAggregate reports every way in which the aggregate of the
 // examples of file falls short of an aggregate that imports nothing of
-// the foundation, and returns it.
-func checkExampleAggregate(t *testing.T, file *ast.File) exampleAggregate {
+// the foundation: a field, a domain method, or the EventName or seal
+// method of a fact, that names an identifier of the foundation; no domain
+// method; a domain method that returns its fact unapplied; a fact whose
+// seal does more than call one unexported method of the aggregate. It
+// returns the aggregate. path is where file was read from.
+func checkExampleAggregate(t *testing.T, path string, file *ast.File) exampleAggregate {
 	t.Helper()
 
 	found := aggregatesOf(file)
 	if len(found) == 0 {
-		t.Fatalf("%s declares no sealed event interface: an interface with an unexported method whose one parameter is a pointer to a struct of the file", dddExamples)
+		t.Fatalf("%s declares no sealed event interface: an interface with an unexported method whose one parameter is a pointer to a struct of the file", path)
 	}
 	if len(found) > 1 {
 		names := make([]string, 0, len(found))
 		for _, candidate := range found {
 			names = append(names, candidate.events+" of "+candidate.name)
 		}
-		t.Fatalf("%s declares %d sealed event interfaces (%s), want one: the examples share one aggregate", dddExamples, len(found), strings.Join(names, ", "))
+		t.Fatalf("%s declares %d sealed event interfaces (%s), want one: the examples share one aggregate", path, len(found), strings.Join(names, ", "))
 	}
 	aggregate := found[0]
 
-	if usesDDD(aggregate.fields) {
-		t.Errorf("the aggregate %s of %s has a field of a type of ddd", aggregate.name, dddExamples)
+	if usesFoundation(aggregate.fields) {
+		t.Errorf("the aggregate %s of %s has a field of a type of the foundation", aggregate.name, path)
+	}
+	for _, method := range aggregate.domainMethodDecls() {
+		if usesFoundation(method.Body) {
+			t.Errorf("the domain method %s of %s in %s names an identifier of the foundation", method.Name.Name, aggregate.name, path)
+		}
+	}
+	for _, method := range aggregate.factMethods() {
+		if usesFoundation(method) {
+			t.Errorf("the method %s of the fact %s in %s names an identifier of the foundation", method.Name.Name, receiverName(method), path)
+		}
 	}
 	if len(aggregate.domainMethods()) == 0 {
-		t.Errorf("the aggregate %s of %s has no domain method returning (%s, error)", aggregate.name, dddExamples, aggregate.events)
+		t.Errorf("the aggregate %s of %s has no domain method returning (%s, error)", aggregate.name, path, aggregate.events)
 	}
 	if offenders := aggregate.appliesBeforeReturning(); len(offenders) != 0 {
 		t.Errorf("the domain methods %v of %s return a fact without applying it through a method that calls %s", offenders, aggregate.name, aggregate.seal)
@@ -817,6 +1033,46 @@ func TestRepositoryRules(t *testing.T) {
 		}
 	})
 
+	t.Run("ES-22 the non-test code of es imports only the standard library and ddd, and of estest only the standard library, ddd and es", func(t *testing.T) {
+		importPath := readGoMod(t).module
+		allowed := map[string][]string{
+			"es":        {importPath + "/ddd"},
+			"es/estest": {importPath + "/ddd", importPath + "/es"},
+		}
+		inspected := 0
+		ofThisRepository := 0
+
+		for _, dir := range []string{"es", "es/estest"} {
+			if isModuleRoot(dir) {
+				t.Errorf("%s holds a go.mod: a nested module would hide the package from the rules of the core", dir)
+			}
+
+			for _, file := range goFilesIn(t, dir, false) {
+				inspected++
+
+				for _, imported := range importsOf(t, file) {
+					if inStandardLibrary(imported) {
+						continue
+					}
+					if strings.HasPrefix(imported, importPath+"/") {
+						ofThisRepository++
+					}
+
+					if !slices.Contains(allowed[dir], imported) {
+						t.Errorf("%s imports %q; %s may import only the standard library and %s", file, imported, dir, strings.Join(allowed[dir], " and "))
+					}
+				}
+			}
+		}
+
+		if inspected == 0 {
+			t.Fatalf("inspected no file: the reading of es and estest is broken")
+		}
+		if ofThisRepository == 0 {
+			t.Fatalf("found no import of this module in %d files, though es imports ddd: the matching of import paths is broken", inspected)
+		}
+	})
+
 	t.Run("DDD-57 ddd carries the example ExampleOn, in which a domain method of an aggregate with no field of ddd returns its fact, the fact is wrapped by NewAggregateEvent and published, and a handler subscribed with On receives it typed", func(t *testing.T) {
 		file := parseGoFile(t, dddExamples)
 
@@ -825,7 +1081,7 @@ func TestRepositoryRules(t *testing.T) {
 			t.Fatalf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
 		}
 
-		aggregate := checkExampleAggregate(t, file)
+		aggregate := checkExampleAggregate(t, dddExamples, file)
 		use := useOf(file, "ExampleOn")
 
 		for _, called := range []string{"ddd.NewAggregateEvent", "ddd.On", "Publish"} {
@@ -853,7 +1109,7 @@ func TestRepositoryRules(t *testing.T) {
 			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
 		}
 
-		aggregate := checkExampleAggregate(t, file)
+		aggregate := checkExampleAggregate(t, dddExamples, file)
 
 		for _, example := range wanted {
 			if !useOf(file, example).callsAny(aggregate.domainMethods()) {
@@ -888,7 +1144,7 @@ func TestRepositoryRules(t *testing.T) {
 			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", dddExamples, diff)
 		}
 
-		aggregate := checkExampleAggregate(t, file)
+		aggregate := checkExampleAggregate(t, dddExamples, file)
 		use := useOf(file, "ExampleRestoreEvent")
 
 		for _, called := range []string{"ddd.RestoreEvent", "Evolve"} {
@@ -903,6 +1159,113 @@ func TestRepositoryRules(t *testing.T) {
 			if use.calls[name] != 0 {
 				t.Errorf("ExampleRestoreEvent calls %s %d times, want none: a restored fact is applied through Evolve, neither created nor recorded again", name, use.calls[name])
 			}
+		}
+	})
+
+	t.Run("ES-24 the documentation and the runnable examples of es state the command handler: exactly one command method, its one fact saved with the revision Load returned, ErrConflict on a second Save, and estest.NewRepository in the tests", func(t *testing.T) {
+		file := parseGoFile(t, esExamples)
+
+		wanted := []string{"Example", "ExampleNewSnapshotter", "ExampleStreamReader_Read"}
+		if diff := cmp.Diff(wanted, runnableExamples(t, file, wanted)); diff != "" {
+			t.Errorf("runnable examples of %s mismatch (-want +got):\n%s", esExamples, diff)
+		}
+
+		aggregate := checkExampleAggregate(t, esExamples, file)
+		use := useOf(file, "Example")
+		for _, called := range []string{"estest.NewEventStore", "Load", "Save", "Publish"} {
+			if use.calls[called] == 0 {
+				t.Errorf("Example and the declarations of %s it calls never call %s", esExamples, called)
+			}
+		}
+		if !use.references("es", "ErrConflict") {
+			t.Errorf("Example and the declarations of %s it calls never name es.ErrConflict: the conflict of a second Save is not shown", esExamples)
+		}
+
+		handlers := commandHandlers(file)
+		if len(handlers) == 0 {
+			t.Errorf("%s declares no command handler: a function whose body calls Load, Save and Publish", esExamples)
+		}
+		for _, handler := range handlers {
+			name := handler.Name.Name
+			if !use.visited[handler] {
+				t.Errorf("Example never reaches the command handler %s", name)
+			}
+			if called := domainMethodsCalled(handler.Body, aggregate.domainMethods()); len(called) != 1 {
+				t.Errorf("the command handler %s calls the domain methods %v, want exactly one", name, called)
+			}
+			if revision := boundTo(handler.Body, "Load", 1); revision == "" || argumentOf(handler.Body, "Save", 1) != revision {
+				t.Errorf("the command handler %s does not save with the revision its Load returned (%q)", name, revision)
+			}
+			if event := boundTo(handler.Body, "Save", 0); event == "" || argumentOf(handler.Body, "Publish", 1) != event {
+				t.Errorf("the command handler %s does not publish the event its Save returned (%q)", name, event)
+			}
+		}
+
+		texts := map[string]string{
+			"es/doc.go":     packageDoc(t, "es/doc.go"),
+			"es/docs/es.md": readText(t, "es/docs/es.md"),
+		}
+		for source, text := range texts {
+			for _, phrase := range []string{"exactly one command method", "the revision Load returned", "ErrConflict", "estest.NewRepository", "not saved"} {
+				if !strings.Contains(normalizedText(strings.ReplaceAll(text, "`", "")), phrase) {
+					t.Errorf("%s does not say %q", source, phrase)
+				}
+			}
+		}
+	})
+
+	t.Run("ES-25 the doc comments of Revision and Load state the valid revision at version 0 of an empty stream, that a handler which creates an aggregate calls Load too, and that Load never returns the zero Revision without an error", func(t *testing.T) {
+		docs := map[string]string{
+			"Revision":        declarationDoc(t, "es/revision.go", "Revision"),
+			"Repository.Load": declarationDoc(t, "es/aggregaterepository.go", "Repository.Load"),
+		}
+		phrases := map[string][]string{
+			"Revision":        {"empty stream returns the aggregate as create builds it with a valid Revision at version 0", "a handler that creates an aggregate calls Load too", "The zero Revision", "Load never returns without an error"},
+			"Repository.Load": {"An empty stream returns the aggregate as create builds it, with a valid Revision at version 0", "a handler that creates an aggregate calls Load too", "Load never returns the zero Revision without an error"},
+		}
+		for name, doc := range docs {
+			if doc == "" {
+				t.Errorf("found no doc comment of %s: the reading of es is broken", name)
+			}
+			for _, phrase := range phrases[name] {
+				if !strings.Contains(normalizedText(doc), phrase) {
+					t.Errorf("the doc comment of %s does not say %q", name, phrase)
+				}
+			}
+		}
+	})
+
+	t.Run("ES-49 the documentation of the snapshots says a snapshot is a last-resort cache and that a stream bounded by the business, such as closing the books of a period, comes first", func(t *testing.T) {
+		texts := map[string]string{
+			"es/doc.go":     packageDoc(t, "es/doc.go"),
+			"es/docs/es.md": readText(t, "es/docs/es.md"),
+		}
+		for source, text := range texts {
+			for _, phrase := range []string{"a snapshot is a last-resort cache", "a stream bounded by the business comes first"} {
+				if !strings.Contains(strings.ToLower(normalizedText(text)), phrase) {
+					t.Errorf("%s does not say %q", source, phrase)
+				}
+			}
+		}
+		if !strings.Contains(readText(t, "es/docs/es.md"), "closing the books") {
+			t.Errorf("es/docs/es.md does not give closing the books of a period as the stream bounded by the business")
+		}
+	})
+
+	t.Run("ES-28 ddd/docs/ddd.md shows the command handler with Load returning an es.Revision and Save taking it, and names es.StreamVersionKey as where es puts the stream version of each event it restores", func(t *testing.T) {
+		text := normalizedText(readText(t, "ddd/docs/ddd.md"))
+		for _, phrase := range []string{
+			"order, revision, err := orders.Load(ctx, command.OrderID)",
+			"orders.Save(ctx, revision, placed)",
+			"es.Revision[OrderEvent]",
+			"the repository of `es` puts it in the metadata of each event it restores, and of each event it saves, under `es.StreamVersionKey`",
+		} {
+			if !strings.Contains(text, phrase) {
+				t.Errorf("ddd/docs/ddd.md does not say %q", phrase)
+			}
+		}
+		if !strings.Contains(packageDoc(t, "ddd/doc.go"), "orders.Save(ctx, revision, placed)") {
+			t.Errorf("the command handler of ddd/doc.go does not pass the revision to Save")
 		}
 	})
 
