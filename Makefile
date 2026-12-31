@@ -12,10 +12,9 @@
 
 GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
-# strictly has no released version yet, so the default is a build of its
-# repository checked out beside this one. It becomes an installed command once
-# a version is available.
-STRICTLY      ?= ../strictly/bin/strictly
+# strictly is installed with go install (see require-strictly); the check
+# workflow pins the version it installs.
+STRICTLY      ?= strictly
 
 # Output of strictly: human for a person, agent for a coding agent.
 STRICTLY_FORMAT ?= human
@@ -96,6 +95,6 @@ require-golangci-lint:
 
 require-strictly:
 	@command -v $(STRICTLY) >/dev/null 2>&1 || { \
-		echo "$(STRICTLY) not found: build strictly (https://github.com/diurnel/strictly) beside this repository or set STRICTLY" >&2; \
+		echo "$(STRICTLY) not found: install it with 'go install github.com/diurnel/strictly/cmd/strictly@latest' (it needs Go 1.27) or set STRICTLY" >&2; \
 		exit 1; \
 	}
