@@ -29,8 +29,9 @@ The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the
 
 The tasks are in the [Makefile](Makefile) and run over every Go module of the repository. `make help` lists them.
 
-- `make lint` runs [golangci-lint](https://golangci-lint.run) with the rules of [`.golangci.yml`](.golangci.yml) and checks the formatting, without rewriting anything. It needs golangci-lint v2 on the `PATH`. A finding is fixed in the code: suppression directives such as `//nolint` are not accepted, and a repository test fails on any of them. It then runs [strictly](https://github.com/diurnel/strictly), the design checker, once over the whole repository, with the axioms written out in [`.strictly.yaml`](.strictly.yaml); strictly has no released version yet, so `make lint` expects a build of its repository checked out beside this one (`../strictly/bin/strictly`), or another one given with `make lint STRICTLY=<path>`. `make strictly` runs that check alone.
+- `make lint` runs [golangci-lint](https://golangci-lint.run) with the rules of [`.golangci.yml`](.golangci.yml) and checks the formatting, without rewriting anything. It needs golangci-lint v2 on the `PATH`. A finding is fixed in the code: suppression directives such as `//nolint` are not accepted, and a repository test fails on any of them. It then runs [strictly](https://github.com/diurnel/strictly), the design checker, once over the whole repository, with the axioms written out in [`.strictly.yaml`](.strictly.yaml). It needs `strictly` on the `PATH`, installed with `go install github.com/diurnel/strictly/cmd/strictly@latest` (Go 1.27 or newer), or another build given with `make lint STRICTLY=<path>`. `make strictly` runs that check alone.
 - `make check` runs the lint, the build and the tests with the race detector.
+- The [`check` workflow](.github/workflows/check.yml) runs `make check` on every pull request and on every push to `main`, with the versions of golangci-lint and strictly it pins.
 - `make install-githooks` makes git run [`.githooks/pre-commit`](.githooks/pre-commit) in your clone, which refuses a commit that fails `make lint` or does not build.
 
 ## Versioning

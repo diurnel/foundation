@@ -1,0 +1,43 @@
+# Runs on every pull request and on every push to main, a merge included,
+# what `make check` runs locally: golangci-lint, the formatting check, strictly,
+# the build and the tests with the race detector, over every Go module.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            */go.sum
+
+      # The version used locally; v2 is what .golangci.yml needs.
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.8.0
+
+      # The version is pinned so that a change in strictly reaches this gate
+      # only through a reviewed bump. strictly needs a newer Go than the
+      # foundation; auto lets the go command fetch the toolchain it names.
+      - name: Install strictly
+        env:
+          GOTOOLCHAIN: auto
+        run: go install github.com/diurnel/strictly/cmd/strictly@v0.0.0-20261231063833-e4bf916fbc01
+
+      - run: make check
