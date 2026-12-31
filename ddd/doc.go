@@ -3,7 +3,7 @@
 // dispatcher, one shape for handlers, and specifications composed from
 // business rules. It imports only the Go standard library.
 //
-// # The domain imports nothing of ddd
+// # The domain imports nothing of the foundation
 //
 // The domain package of a product declares its aggregates and their facts
 // in plain Go. The facts of an aggregate share a sealed interface whose
@@ -50,9 +50,11 @@
 //
 // A command handler creates or loads the aggregate, calls the domain
 // method, saves the fact the method returned and publishes the event the
-// save returned. It decides nothing itself.
+// save returned. It decides nothing itself. With the repository of the
+// persistence model es, Load also returns the revision of the aggregate,
+// which Save takes.
 //
-//	order, err := orders.Load(ctx, command.OrderID)
+//	order, revision, err := orders.Load(ctx, command.OrderID)
 //	if err != nil {
 //		return err
 //	}
@@ -62,7 +64,7 @@
 //		return err
 //	}
 //
-//	event, err := orders.Save(ctx, order, placed)
+//	event, err := orders.Save(ctx, revision, placed)
 //	if err != nil {
 //		return err
 //	}

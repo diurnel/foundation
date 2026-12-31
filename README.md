@@ -22,6 +22,7 @@ The terms are defined in the [glossary](GLOSSARY.md), and the reasons are in the
 | --- | --- | --- |
 | [`marshaling`](marshaling) | Capability package, core | Turns a value into bytes under a name, and a name and bytes back into a value. |
 | [`ddd`](ddd) | Capability package, core | Typed events that wrap the facts of an aggregate whose domain imports nothing of the foundation, dispatched in process, one shape for handlers, and specifications composed from business rules. |
+| [`es`](es) | Persistence model, core | Stores the aggregates of `ddd` as streams of events and rebuilds them by replaying their streams, with the version carried in a revision, an optimistic check on each save, and snapshots as a cache of last resort. |
 | [`protobuf`](protobuf) | Adapter module | The protobuf format for `marshaling`. |
 
 ## Development
