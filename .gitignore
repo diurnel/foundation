@@ -5,3 +5,5 @@ go.work.sum
 *.out
 .specs/
 go.work
+.claude/agents/port-surveyor.md
+.claude/skills/port-package
