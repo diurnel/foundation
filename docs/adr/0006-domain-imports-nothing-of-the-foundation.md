@@ -11,5 +11,5 @@
 ## Consequences
 
 - `ddd` keeps the event, the dispatcher, the handler shape and the specification; `Aggregate`, `Record`, `UncommittedEvents`, `CommitEvents`, `EventApplier`, `StateChanges`, `Apply`, `Entity.Equals` and `IDer` leave it.
-- The persistence model keeps the version of each aggregate it hands out, since the aggregate holds none, and refuses at run time to save an aggregate it did not hand out.
+- The version of a loaded aggregate travels in a Revision that Load returns and Save requires; neither the aggregate nor the persistence model keeps it. Save refuses a zero Revision.
 - The identity of an entity inside an aggregate is assigned in the decision and carried in the fact, never created while a fact is applied, so every replay rebuilds the same entities.

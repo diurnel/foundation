@@ -9,6 +9,7 @@ Independent Go libraries for the technical mechanics of an event-driven service 
 Each capability package stands alone. It has its own vocabulary, depends only on the Go standard library and knows no other package of this repository, so you can use one without accepting the rest, inside whatever framework you already have.
 
 - **Capability packages** provide one mechanism each.
+- **Persistence models** store and rebuild the model of one capability package, and import that package only.
 - **`compose`** holds the mechanical glue between capability packages, for those who use several.
 - **Adapters** implement the interfaces of a capability package with one third-party technology. Each adapter is its own Go module, so its dependencies reach only those who import it.
 - **`kernel`** is an optional runtime that starts, connects and stops an application. Nothing else imports it.

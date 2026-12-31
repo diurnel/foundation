@@ -7,10 +7,11 @@ The architecture this code serves is specified in [diurnel/arch-spec](https://gi
 ## Rules
 
 - A capability package MUST AVOID importing another capability package.
+- A persistence model MAY import the one capability package whose model it persists, and MUST AVOID importing any other package of the repository; no capability package MUST import a persistence model.
 - Non-test code in the core MUST import only the Go standard library.
-- An adapter MUST live in its own Go module and MAY import the capability packages whose interfaces it implements.
+- An adapter MUST live in its own Go module and MAY import the capability packages or persistence models whose interfaces it implements.
 - No package MUST import `kernel`.
-- `compose` is the only core package that MAY import several capability packages.
+- `compose` is the only core package that MAY import several capability packages and persistence models.
 - A mistake SHOULD fail at compile time rather than at run time, whenever the API can be shaped to make it so. A check left to run time MUST return a sentinel error for every value a caller can pass, a value built to satisfy the constraint included, and its doc comment MUST say why the compiler cannot make it.
 - An API SHOULD use type parameters wherever they fit, in place of `any` with reflection or a type assertion left to the caller.
 - Packages live at the repository root, without a `pkg/` directory.
