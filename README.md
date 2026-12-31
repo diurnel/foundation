@@ -1,6 +1,45 @@
-# Foundation
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.png">
+    <img src="docs/assets/logo-light.png" alt="diurnel/foundation: solid by design, invisible to your domain" width="640">
+  </picture>
+</p>
 
-Independent Go libraries for the technical mechanics of an event-driven service platform: aggregates, event sourcing, asynchronous messaging, transactional inbox and outbox, and sagas.
+<h3 align="center">Your domain is the product. The plumbing should already be solved.</h3>
+
+Event-driven systems rarely fail in the domain. They fail in the plumbing: two writers that silently overwrite each other, an event saved but never published, a message processed twice, a saga stuck halfway, an aggregate that cannot be tested without a database. Every team rebuilds that plumbing, and most get it subtly wrong.
+
+Foundation is that plumbing, written once, in Go, for systems built with **Domain-Driven Design**, **event sourcing**, **CQRS** and **event-driven messaging**, and designed slice by slice with **Event Modeling**:
+
+- **Your domain imports nothing of it.** Aggregates are plain Go types with no base struct, tags or framework types. They can be read, tested and moved on their own.
+- **Mistakes fail at compile time.** Type parameters tie a revision to its events and a handler to the event it receives. What the compiler cannot catch returns a named error instead of a panic.
+- **Concurrency is never silent.** Every save checks the version it loaded, and a stale write returns `ErrConflict`.
+- **Tests catch what production would.** The test doubles round-trip every event through JSON, and fail the test of a handler that changed an aggregate and never saved it.
+- **Take one package, not a framework.** The core depends only on the Go standard library and fits the stack you already have.
+
+A command handler, start to finish:
+
+```go
+invoice, revision, err := invoices.Load(ctx, command.InvoiceID) // rebuilt from its stream
+paid, err := invoice.Pay()                                       // the domain decides and returns the fact
+event, err := invoices.Save(ctx, revision, paid)                 // appended only if nobody wrote since Load
+err = domainEvents.Publish(ctx, event)                           // projections and policies react
+```
+
+### What it covers
+
+| Concern | Status |
+| --- | --- |
+| Aggregates, domain events, specifications, one handler shape for commands and queries | available: `ddd` |
+| Event-sourced repositories with optimistic concurrency, stream readers for projections, snapshots | available: `es` |
+| Serialization of events by name (JSON, protobuf) | available: `marshaling`, `protobuf` |
+| State-based repositories, for aggregates that do not need a history | planned |
+| Asynchronous messaging: streams, subscriptions, integration events | planned |
+| Transactional outbox and inbox: publish after commit, process each message once | planned |
+| Sagas: orchestration, compensation and durable progress | planned |
+| PostgreSQL and other adapters | planned |
+| An optional runtime: modules, graceful shutdown and telemetry | planned |
 
 > **Status: in extraction.** The packages are being moved here from two private products, one at a time. Nothing is released yet, and the API will change without notice until `v1.0.0`.
 
@@ -40,7 +79,10 @@ The repository has one version number. A release tags every module with it at th
 
 ## Origin
 
-The core derives from the companion code of *Event-Driven Architecture in Golang* by Michael Stack (Packt, 2022). See [NOTICE](NOTICE).
+Foundation stands on two books:
+
+- *Event-Driven Architecture in Golang* by Michael Stack (Packt, 2022). The core derives from its companion code. See [NOTICE](NOTICE).
+- *Understanding Eventsourcing* by Martin Dilger (2024), on Event Modeling and event sourcing. It shapes how a system is cut into slices, and why a snapshot is a cache of last resort.
 
 ## License
 
